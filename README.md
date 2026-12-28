@@ -2,7 +2,7 @@
 
 App de encontros gratuito, aberto e sem servidor central. Funciona no navegador do celular (Android e iPhone) e pode ser instalado na tela inicial.
 
-> Nome provisório. Versão 0.3.3: protótipo funcional, ainda sem auditoria de segurança. Não divulgue para o público geral antes de resolver a lista "Antes de abrir ao público".
+> Nome provisório. Versão 0.4.0: protótipo funcional, ainda sem auditoria de segurança. Não divulgue para o público geral antes de resolver a lista "Antes de abrir ao público".
 
 ## Como funciona
 
@@ -78,20 +78,41 @@ Para todos: foto recebida só abre com um toque, aviso a alguém de confiança e
 
 ## Verificação de identidade (obrigatória)
 
-1. O verificador abre `verificador.html`, cria sua chave e passa o código à pessoa.
-2. A pessoa pede a verificação; aparece um número de 6 dígitos.
-3. Ao vivo ou por vídeo, o verificador compara rosto, documento e foto do perfil, confere o documento no app oficial (Vio, para CNH) e digita CPF e nascimento.
-4. A página confere o CPF, a maioridade e a idade do perfil, e assina um selo válido por 1 ano.
+Feita fora do app, por uma empresa especializada ([Didit](https://didit.me)), com um robô nosso no meio (`robo/worker.js`).
 
-O selo público contém a idade, um resumo criptográfico da foto e uma marca do CPF que só o verificador consegue calcular. Documento, CPF e nascimento não são guardados nem enviados. Um CPF só tem um perfil por verificador, e quem perde o selo não consegue outro com ele. Trocar a foto exige nova verificação. Denúncias vão cifradas a quem verificou.
+1. O app pede ao robô uma sessão e abre a página da Didit. A pessoa mostra o documento e o rosto lá.
+2. O robô pergunta à Didit se documento, prova de vida e comparação do rosto foram aprovados, e compara cada foto do perfil com o rosto.
+3. Se tudo passou e a pessoa tem 18 anos ou mais, o robô assina um comprovante com idade, resumo das fotos aprovadas e uma marca do CPF que não pode ser revertida sem o segredo do robô.
+4. O comprovante viaja dentro do perfil, e qualquer celular confere a assinatura. O app pede à Didit que apague a sessão.
 
-O elo mais fraco é o verificador: um desonesto pode dar selos falsos. Para aceitar um por padrão, coloque o código em `src/config.js`. Para crescer, um serviço pode assinar o mesmo selo depois de consultar uma API oficial (como o Datavalid, do Serpro), com custo por consulta.
+Menor de 18: o perfil é retirado. Mesmo documento em duas contas: só a mais recente aparece. O robô não tem banco de dados e não registra dados pessoais. Trocar ou incluir fotos exige nova verificação para elas aparecerem.
+
+**Ligar o robô** (Cloudflare Workers): crie um Worker com o conteúdo de `robo/worker.js`; cadastre os segredos `DIDIT_API_KEY`, `WORKFLOW_ID` e `SEGREDO` (aleatório, 32 caracteres ou mais) e a variável `SITE`; copie o endereço e o que aparece em `/chave` para `src/config.js`; rode `npm run build`. Na Didit, o fluxo precisa ter documento, prova de vida e comparação facial, e a retenção de dados deve ser a menor possível. Use a chave de produção: com a chave de testes, as aprovações são falsas.
+
+**Custo** (tabela da Didit consultada em 28/12/2026): US$ 0,33 por verificação e US$ 0,05 por foto comparada. **Limite:** é preciso confiar no robô e em quem guarda o segredo dele.
+
+`verificador.html` continua disponível para moderação (receber denúncias e retirar selos, com o código em `MODERATORS`) e para quem preferir verificar pessoalmente.
+
+## Onde fica cada informação
+
+| Informação | Onde fica | Quem vê | Por quanto tempo |
+|---|---|---|---|
+| Apelido, idade, gênero, região, respostas, frases | mensageiros públicos | qualquer pessoa | 30 dias sem uso, depois expira |
+| Fotos do perfil (até 6) | mensageiros públicos | qualquer pessoa; o app só mostra as conferidas | 30 dias sem uso |
+| Bilhetes e mensagens | mensageiros públicos, cifrados | só o par | 60 dias |
+| Preferências, curtidas, retorno de encontros, IA | só o celular | só a pessoa | até apagar |
+| Chave da conta | só o celular | só a pessoa | até apagar |
+| Documento e rosto | Didit | Didit | até o app pedir a exclusão, logo após o resultado |
+| CPF e nascimento | passam pelo robô, sem gravar | ninguém | segundos |
+
+Expirar ou apagar é um pedido: um mensageiro pode não obedecer, e alguém pode ter copiado antes.
 
 ## Rodar e publicar
 
     npm install
     npm run build      # gera docs/ e correio-elegante.html
     npm test
+    npm run test:robo  # robô de verificação, com uma Didit simulada
 
 `test/e2e.mjs` simula dois celulares e dois mensageiros locais (requer Chromium do Playwright; aponte `CHROME` para o executável).
 
@@ -107,7 +128,8 @@ Todos os eventos usam o tipo 30078 (NIP-78) e têm data de expiração (NIP-40).
 |---|---|---|---|
 | Perfil | chave da pessoa, com prova de trabalho de 14 bits (NIP-13) | `d`,`t` = `correio-elegante-v1`; `g` = geohash de 4 letras | JSON aberto |
 | Bilhete | chave descartável | `d` = HMAC(chave do par, "bilhete" + autor) | cifrado |
-| Selo | verificador | `d` = selo + chave da pessoa; `u` = marca do CPF | JSON aberto |
+| Foto | chave da pessoa | `d` = `correio-elegante-v1-foto-N` | imagem JPEG, aberta |
+| Selo ou retirada de selo | verificador ou moderador | `d` = selo + chave da pessoa; `u` = marca do CPF | JSON aberto |
 | Pedido ou denúncia | chave descartável | `p` = verificador | cifrado |
 | Pesos da rede | chave descartável, com prova de trabalho | `t` = `correio-elegante-v1-modelo-m1` | JSON aberto |
 | Mensagem | chave descartável | `t` = HMAC(chave do par, "conversa") | cifrado |
@@ -119,16 +141,15 @@ Todos os eventos usam o tipo 30078 (NIP-78) e têm data de expiração (NIP-40).
 - **O bilhete é discreto, não invisível.** Um app adulterado pode procurar bilhetes para o próprio dono sem ele ter mandado nenhum.
 - **Mensageiros veem o endereço IP** e os horários de uso, embora não leiam o conteúdo.
 - **Sem sigilo futuro:** quem obtiver a chave secreta lê também as mensagens antigas ainda guardadas. A chave fica no armazenamento do navegador, sem senha.
-- **A verificação depende de pessoas** treinadas e honestas. Um app adulterado pode ignorar a regra do selo para si, mas não consegue aparecer nas versões normais.
-- **O mesmo CPF pode ter perfis em verificadores diferentes.**
+- **A verificação depende de um serviço central** (a Didit e o robô). É a única parte que não é descentralizada. Um app adulterado pode ignorar a regra do selo para si, mas não consegue aparecer nas versões normais.
 - **Sem notificação com o app fechado.** É preciso abrir para receber.
 - Mensageiros públicos podem mudar regras, recusar eventos ou descartar dados.
 
 ## Antes de abrir ao público
 
 1. Testar com pessoas de confiança nos mensageiros reais e manter ao menos 2 próprios.
-2. Regras, treinamento e termo de sigilo para verificadores; ao menos 2 independentes.
-3. Confirmar com advogado se a verificação por pessoas atende ao ECA Digital (Lei 15.211/2025) e às normas da ANPD.
+2. Ligar o robô de verificação, definir quem modera as denúncias e testar com CNH e carteira de identidade reais.
+3. Confirmar com advogado se a verificação atende ao ECA Digital (Lei 15.211/2025) e às normas da ANPD.
 4. Revisão jurídica (LGPD, Marco Civil) e canal de contato para denúncias.
 5. Auditoria independente da criptografia.
 6. Notificações e pacote Android (F-Droid).
