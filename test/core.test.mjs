@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict'
 import * as C from '../src/core.js'
-const base = { name: 'Ana', age: 30, gender: 'm', seek: ['h'], range: [25, 40], city: 'X', answers: { cigarro: 0 }, prompts: { domingo: 'sol' }, photo: '' }
+const base = { name: 'Ana', age: 30, gender: 'm', seek: ['h'], range: [25, 40], city: 'X', answers: { cigarro: 0 }, prompts: { domingo: 'sol' }, photos: [] }
 const him = { ...base, name: 'Zé', gender: 'h', seek: ['m'] }
 const K = () => { const sk = C.generateSecretKey(); return { sk, pk: C.getPublicKey(sk) } }
 test('geohash confere com o valor de referência', () => { assert.equal(C.geohash(57.64911, 10.40744, 6), 'u4pruy'); assert.equal(C.around(-22.91, -43.2).length, 25) })
@@ -10,7 +10,8 @@ test('perfil: ida e volta, e recusa menor, robô sem custo e adulteração', asy
   assert.equal(C.readProfile(JSON.parse(JSON.stringify(ev).replace('Ana', 'Eva'))), null)
   assert.equal(C.cleanProfile({ ...base, age: 17 }), null)
   assert.equal(C.cleanProfile({ ...base, gender: 'constructor' }), null)
-  assert.equal(C.cleanProfile({ ...base, photo: 'https://espiao/x.jpg' }).photo, '')
+  assert.deepEqual(C.cleanProfile({ ...base, photos: ['https://espiao/x.jpg', 'a'.repeat(64), 'a'.repeat(64)] }).photos, ['a'.repeat(64)])
+  assert.equal(C.isPhoto('https://espiao/x.jpg'), false)
 })
 test('filtro é dos dois lados', () => {
   assert.ok(C.suits(base, him)); assert.ok(!C.suits(base, { ...him, seek: ['h'] })); assert.ok(!C.suits(base, { ...him, range: [35, 50] }))
@@ -35,11 +36,11 @@ test('cópia de segurança só abre com a senha', () => {
 })
 
 test('selo: exige verificador aceito, idade que bate e foto igual; retirada vale', () => {
-  const v = K(), falso = K(), a = K(), foto = 'data:image/jpeg;base64,AAAA', p = { ...base, pk: a.pk, photo: foto }
-  const mk = (k, x = {}, r) => C.readSeal(C.sealEvent(k.sk, { pk: a.pk, age: 30, photo: C.photoHash(foto), mark: 'm', ...x }, r), [v.pk])
+  const v = K(), falso = K(), a = K(), foto = 'data:image/jpeg;base64,AAAA', F = C.photoHash(foto), p = { ...base, pk: a.pk, photos: [F] }
+  const mk = (k, x = {}, r) => C.readSeal(C.sealEvent(k.sk, { pk: a.pk, age: 30, photos: [F], mark: 'm', ...x }, r), [v.pk])
   assert.equal(mk(falso), null)
-  assert.equal(C.withSeal(p, [mk(v)]).photo, foto); assert.equal(C.withSeal(p, []), null)
-  assert.equal(C.withSeal({ ...p, photo: 'data:image/jpeg;base64,BBBB' }, [mk(v)]).photo, '')
+  assert.equal(C.withSeal(p, [mk(v)]).photos[0], F); assert.equal(C.withSeal(p, []), null)
+  assert.deepEqual(C.withSeal({ ...p, photos: ['b'.repeat(64), F] }, [mk(v)]).photos, [F])
   assert.equal(C.withSeal({ ...p, age: 25 }, [mk(v)]), null); assert.equal(C.withSeal({ ...p, pk: v.pk }, [mk(v)]), null)
   assert.equal(C.withSeal(p, [{ ...mk(v, {}, true), at: mk(v).at + 1 }]), null)
 })
