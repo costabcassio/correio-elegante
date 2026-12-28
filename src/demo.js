@@ -2,7 +2,7 @@
 import * as C from './core.js'
 import { memoryNet } from './net.js'
 const P = (name, age, gender, a, prompts, likes = true) => ({ name, age, gender, seek: ['m', 'h', 'nb'], range: [18, 99], city: 'Rio de Janeiro',
-  answers: Object.fromEntries(C.QUESTIONS.map((q, i) => [q.id, a[i]]).filter(x => x[1] != null)), prompts, likes })
+  answers: Object.fromEntries(C.QUESTIONS.map((q, i) => [q.id, a[i]]).filter(x => x[1] != null)), prompts, likes, photos: [] })
 const PEOPLE = [
   P('Lívia', 33, 'm', [0, 0, 0, 0, 1, 1, 0, 1, 1, 0], { domingo: 'feira cedo, pastel e a tarde inteira sem relógio.', ganha: 'pergunta e espera a resposta.' }),
   P('Teo', 36, 'h', [0, 0, 4, 0, 1, 0, 1, 1, 0, 0], { horas: 'vinil arranhado e por que o lado B é sempre melhor.', domingo: 'panela no fogo desde as dez.' }),
@@ -18,19 +18,19 @@ const REPLIES = ['Oi! Fiquei feliz com o seu bilhete. O que te fez parar no meu 
   'Gostei disso. Prefiro conversar ao vivo, na verdade. Topa um café num lugar movimentado?', 'Combinado! (Esta é uma pessoa inventada da demonstração.)']
 
 PEOPLE[0].open = PEOPLE[5].open = true   // Lívia e Nina deixam o outro começar; Dora prefere começar
-export const DEMO_ME = { name: 'Você', age: 35, gender: 'h', seek: ['m', 'h', 'nb'], range: [25, 50], city: 'Rio de Janeiro', photo: '',
+export const DEMO_ME = { name: 'Você', age: 35, gender: 'h', seek: ['m', 'h', 'nb'], range: [25, 50], city: 'Rio de Janeiro', photos: [],
   answers: { busca: 0, relacao: 0, filhos: 0, cigarro: 0, bebida: 1, ritmo: 1, conflito: 0, tempo: 1, dinheiro: 1, bichos: 0 }, prompts: { domingo: 'café demorado e praia no fim da tarde.' } }
 export const DEMO_WANTS = { busca: { ok: [0, 1], must: false }, filhos: { ok: [0, 2, 4], must: false }, cigarro: { ok: [0, 1], must: true }, conflito: { ok: [0, 1], must: false }, bichos: { ok: [0], must: false } }
 
 export async function demoNet(myPk, me) {
   const vsk = C.generateSecretKey(); let k = 0
   const net = memoryNet(), geo = C.geohash(-22.91, -43.2)
-  await net.publish(C.sealEvent(vsk, { pk: myPk, age: me.age, photo: '', mark: 'x' }))
+  await net.publish(C.sealEvent(vsk, { pk: myPk, age: me.age, mark: 'x' }))
   for (const p of PEOPLE) {
     C.BANK.forEach((q, i) => { p.answers[q.id] = (k * 7 + i * 3 + (k * i) % 5) % q.o.length }); k++
     const sk = C.generateSecretKey(), pk = C.getPublicKey(sk), ck = C.pairKey(sk, myPk)
     await net.publish(C.sign(await C.mine(C.profileTemplate(p, geo, pk), C.POW_BITS), sk))
-    await net.publish(C.sealEvent(vsk, { pk, age: p.age, photo: '', mark: 'x' + k }))
+    await net.publish(C.sealEvent(vsk, { pk, age: p.age, mark: 'x' + k }))
     if (!p.likes) continue
     await net.publish(C.likeEvent(sk, myPk))
     // entre mulher e homem, ela escreve primeiro

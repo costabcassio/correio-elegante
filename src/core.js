@@ -2,6 +2,7 @@
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import * as nip44 from 'nostr-tools/nip44'
 import { getPow } from 'nostr-tools/nip13'
+import { ed25519 } from '@noble/curves/ed25519.js'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { scrypt } from '@noble/hashes/scrypt.js'
@@ -90,7 +91,8 @@ export function around(lat, lon) {
 
 // ---------- Perfil público ----------
 const str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '')
-export const isPhoto = v => typeof v === 'string' && v.length < 40000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v)
+export const PHOTO_MAX = 60000, MAX_PHOTOS = 6      // os mensageiros costumam recusar eventos acima de 64 KB
+export const isPhoto = v => typeof v === 'string' && v.length <= PHOTO_MAX && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v)
 
 // Tudo que vem da rede é tratado como não confiável.
 export function cleanProfile(p) {
@@ -104,8 +106,17 @@ export function cleanProfile(p) {
   for (const q of ALL) { const a = p.answers?.[q.id]; if (Number.isInteger(a) && q.o[a]) answers[q.id] = a }
   for (const k in PROMPTS) { const t = str(p.prompts?.[k], 160); if (t) prompts[k] = t }
   return { name: str(p.name, 30), age, gender: g, seek: [...new Set(seek)], range: [Math.max(18, range[0]), Math.max(18, range[1])],
-    open: g === 'm' && p.open === true, city: str(p.city, 40), answers, prompts, photo: isPhoto(p.photo) ? p.photo : '' }
+    open: g === 'm' && p.open === true, city: str(p.city, 40), answers, prompts,
+    photos: Array.isArray(p.photos) ? [...new Set(p.photos.filter(x => /^[0-9a-f]{64}$/.test(x)))].slice(0, MAX_PHOTOS) : [],
+    ...(typeof p.proof?.t === 'string' && p.proof.t.length < 1000 && /^[0-9a-f]{128}$/.test(p.proof.s) ? { proof: { t: p.proof.t, s: p.proof.s } } : {}) }
 }
+// Cada foto é um evento separado. O perfil leva só o resumo criptográfico delas, então ninguém troca uma foto sem o perfil notar.
+export const photoTag = i => APP + '-foto-' + i
+export function photoEvent(sk, i, data) {
+  const t = now(); return finalizeEvent({ kind: KIND, created_at: t, content: data, tags: [['d', photoTag(i)], ['expiration', String(t + 30 * DAY)]] }, sk)
+}
+export const photoFilter = pk => ({ kinds: [KIND], authors: [pk], '#d': [...Array(MAX_PHOTOS)].map((_, i) => photoTag(i)) })
+export const readPhoto = ev => (isPhoto(ev.content) && verifyEvent(ev) ? ev.content : '')
 
 export function profileTemplate(profile, geo, pubkey) {
   const t = now()
@@ -229,25 +240,34 @@ export function validCPF(s) {
 export function ageOn(birth, d = new Date()) { const [y, m, dd] = birth.split('-').map(Number); return d.getFullYear() - y - (d.getMonth() + 1 < m || (d.getMonth() + 1 === m && d.getDate() < dd) ? 1 : 0) }
 // Marca única por CPF, calculada com o segredo do verificador: impede segunda conta sem revelar o CPF.
 export const cpfMark = (vsk, cpf) => bytesToHex(hmac(sha256, hmac(sha256, vsk, utf8ToBytes('cpf')), utf8ToBytes(cpf)))
-export function sealEvent(vsk, { pk, age, photo, mark }, revoked = false) {
+export function sealEvent(vsk, { pk, age, photos = [], mark }, revoked = false) {
   const t = now()
-  return finalizeEvent({ kind: KIND, created_at: t, content: JSON.stringify({ pk, age, photo, revoked }),
+  return finalizeEvent({ kind: KIND, created_at: t, content: JSON.stringify({ pk, age, photos, revoked }),
     tags: [['d', SEAL + pk], ['u', mark], ['expiration', String(Math.floor(t + YEAR))]] }, vsk)
 }
 export function readSeal(ev, verifiers) {
   try {
     if (!verifiers.includes(ev.pubkey) || !verifyEvent(ev) || ev.created_at < now() - YEAR || ev.created_at > now() + 600) return null
     const c = JSON.parse(ev.content); if (!ev.tags.some(t => t[0] === 'd' && t[1] === SEAL + c.pk)) return null
-    return { pk: c.pk, age: c.age, photo: c.photo, revoked: !!c.revoked, at: ev.created_at, by: ev.pubkey, mark: ev.tags.find(t => t[0] === 'u')?.[1] }
+    return { pk: c.pk, age: c.age, photos: Array.isArray(c.photos) ? c.photos : [], revoked: !!c.revoked, at: ev.created_at, by: ev.pubkey, mark: ev.tags.find(t => t[0] === 'u')?.[1] }
   } catch { return null }
 }
-// Devolve o perfil se há selo válido. Foto trocada depois da conferência é retirada; idade que não bate, reprova.
-export function withSeal(p, seals) {
-  const by = new Map(); for (const s of seals) if (s.pk === p.pk && !(by.get(s.by)?.at >= s.at)) by.set(s.by, s)
-  const L = [...by.values()]; if (!L.length || L.some(s => s.revoked)) return null
-  const s = L.find(s => s.age >= 18 && p.age >= s.age && p.age <= s.age + 1 + Math.floor((now() - s.at) / YEAR)); if (!s) return null
-  return { ...p, by: s.by, photo: p.photo && photoHash(p.photo) === s.photo ? p.photo : '' }
+// Comprovante do robô: viaja dentro do perfil e qualquer celular confere a assinatura sozinho.
+export function readProof(p, key) {
+  try {
+    if (!p.proof || !key || !ed25519.verify(hexToBytes(p.proof.s), utf8ToBytes(p.proof.t), hexToBytes(key))) return null
+    const a = JSON.parse(p.proof.t); return a.v === 1 && a.pk === p.pk && a.age >= 18 && a.at > now() - YEAR && a.at < now() + 600 ? a : null
+  } catch { return null }
 }
+// Devolve o perfil se há comprovante ou selo válido. Foto não conferida é retirada; idade que não bate, reprova.
+export function withSeal(p, seals, key) {
+  const a = readProof(p, key); if (seals.some(s => s.revoked && (s.pk === p.pk || (a && s.mark === a.mark)))) return null
+  const by = new Map(); for (const s of seals) if (s.pk === p.pk && !(by.get(s.by)?.at >= s.at)) by.set(s.by, s)
+  const s = [...(a ? [{ ...a, by: 'robo' }] : []), ...by.values()].find(s => s.age >= 18 && p.age >= s.age && p.age <= s.age + 1 + Math.floor((now() - s.at) / YEAR)); if (!s) return null
+  return { ...p, by: s.by, mark: s.mark, sealAt: s.at, photos: p.photos.filter(x => s.photos.includes(x)) }
+}
+// Uma pessoa, um perfil: com o mesmo documento, fica só a verificação mais recente.
+export function oneEach(list) { const m = new Map(); for (const p of list) if (!(m.get(p.mark)?.sealAt >= p.sealAt)) m.set(p.mark, p); return [...m.values()] }
 // Recado cifrado para o verificador: pedido de verificação ou denúncia. Nunca leva imagem de documento.
 export function toVerifier(sk, vpk, obj) {
   const t = now(), eph = generateSecretKey(), inner = finalizeEvent({ kind: KIND, created_at: t, content: JSON.stringify(obj), tags: [['p', vpk]] }, sk)

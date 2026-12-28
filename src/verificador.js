@@ -1,6 +1,7 @@
 // Ferramenta de quem verifica identidades. O CPF e o nascimento são usados na hora e descartados.
 import * as C from './core.js'
 import { relayNet, RELAYS } from './net.js'
+import { ROBOT } from './config.js'
 import { h, $, paint, toast, sheet, btn } from './ui.js'
 const KEY = 'correio-elegante-verificador'
 const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) } catch { return null } }
@@ -20,7 +21,7 @@ function home() {
   paint(h('main', null, h('h1', null, 'Verificador'), h('p', null, 'Passe este código a quem você vai verificar. A pessoa cola em Meu perfil > Verificação.'),
     h('textarea', { rows: 3, readOnly: true, value: pk, ariaLabel: 'Código do verificador', id: 'codigo' }), btn('Copiar código', () => navigator.clipboard.writeText(pk).then(() => toast('Código copiado'), () => document.getElementById('codigo').select()), 'leve'),
     h('h2', null, 'Pedidos'), asks.length ? asks.map(r => h('div', { className: 'pedido' }, h('strong', { className: 'num' }, r.code), btn('Conferir', () => check(r)))) : h('p', { className: 'quieto' }, 'Nenhum pedido agora. Cada pedido vale por 2 horas.'),
-    h('h2', null, 'Denúncias'), rep.length ? rep.map(r => h('div', { className: 'pedido' }, r.cat && h('strong', null, 'Segurança: ver primeiro'), many(r.who) > 1 && h('p', null, `${many(r.who)} pessoas diferentes já denunciaram este perfil.`), h('p', null, r.text || 'Sem descrição'), h('small', null, `Denunciado: ${r.who.slice(0, 8)}. Denunciante: ${r.pk.slice(0, 8)}.`), seals.get(r.who) && !seals.get(r.who).revoked ? btn('Retirar o selo', () => revoke(r.who, r.id)) : h('p', { className: 'quieto' }, 'Este perfil não tem selo ativo seu.'), btn('Arquivar', () => { finish(r.id); home() }, 'leve'))) : h('p', { className: 'quieto' }, 'Nenhuma denúncia.'),
+    h('h2', null, 'Denúncias'), rep.length ? rep.map(r => h('div', { className: 'pedido' }, r.cat && h('strong', null, 'Segurança: ver primeiro'), many(r.who) > 1 && h('p', null, `${many(r.who)} pessoas diferentes já denunciaram este perfil.`), h('p', null, r.text || 'Sem descrição'), h('small', null, `Denunciado: ${r.who.slice(0, 8)}. Denunciante: ${r.pk.slice(0, 8)}.`), !seals.get(r.who)?.revoked ? btn('Retirar o selo', () => revoke(r.who, r.id)) : h('p', { className: 'quieto' }, 'Selo já retirado.'), btn('Arquivar', () => { finish(r.id); home() }, 'leve'))) : h('p', { className: 'quieto' }, 'Nenhuma denúncia.'),
     h('p', { className: 'quieto' }, `Selos ativos: ${[...seals.values()].filter(s => !s.revoked).length}. Retirados: ${[...seals.values()].filter(s => s.revoked).length}.`),
     btn('Guardar cópia da chave', backup, 'leve')))
 }
@@ -28,9 +29,10 @@ const finish = id => { V.done = [...V.done, id].slice(-500); save() }
 async function check(r) {
   let p; try { const evs = (await net.query({ kinds: [C.KIND], authors: [r.pk], '#d': [C.APP] })).sort((a, b) => b.created_at - a.created_at); p = evs[0] && C.readProfile(evs[0]) } catch {}
   if (!p) return toast('O perfil desta pessoa não foi encontrado. Peça para ela publicar de novo.')
+  const pics = []; try { for (const ev of await net.query(C.photoFilter(r.pk))) { const d = C.readPhoto(ev); if (d && p.photos.includes(C.photoHash(d)) && !pics.includes(d)) pics.push(d) } } catch {}
   const cpf = h('input', { inputMode: 'numeric', autocomplete: 'off' }), birth = h('input', { type: 'date' })
-  const steps = ['O número na tela da pessoa é ' + r.code, 'O documento é original: conferi o QR Code no app oficial Vio (CNH) ou no app do emissor', 'O rosto ao vivo é o mesmo do documento; a pessoa virou a cabeça e sorriu quando pedi', p.photo ? 'O rosto ao vivo é o mesmo da foto do perfil' : 'O perfil está sem foto'].map(t => { const i = h('input', { type: 'checkbox' }); return [i, h('label', { className: 'liga' }, i, t)] })
-  const d = sheet(h('h2', null, `${p.name}, ${p.age}`), p.photo && h('img', { className: 'foto', src: p.photo, alt: 'Foto do perfil' }), steps.map(s => s[1]),
+  const steps = ['O número na tela da pessoa é ' + r.code, 'O documento é original: conferi o QR Code no app oficial Vio (CNH) ou no app do emissor', 'O rosto ao vivo é o mesmo do documento; a pessoa virou a cabeça e sorriu quando pedi', pics.length ? 'O rosto ao vivo é o mesmo de todas as fotos abaixo' : 'O perfil está sem foto'].map(t => { const i = h('input', { type: 'checkbox' }); return [i, h('label', { className: 'liga' }, i, t)] })
+  const d = sheet(h('h2', null, `${p.name}, ${p.age}`), pics.map((d, i) => h('img', { className: 'foto', src: d, alt: `Foto ${i + 1} do perfil` })), steps.map(s => s[1]),
     h('label', null, 'CPF do documento', cpf), h('label', null, 'Data de nascimento', birth), h('p', { className: 'quieto pequeno' }, 'Não fotografe o documento. O CPF e a data não são guardados nem enviados.'),
     btn('Dar o selo', async e => {
       const c = C.validCPF(cpf.value), a = birth.value ? C.ageOn(birth.value) : NaN
@@ -44,13 +46,15 @@ async function check(r) {
         const old = [...seals.values()].filter(s => s.mark === mark)
         if (old.some(s => s.revoked && s.pk !== r.pk || s.revoked && s.pk === r.pk)) { e.target.disabled = false; return toast('Esta pessoa já teve o selo retirado. Não verifique de novo.') }
         if (old.some(s => s.pk !== r.pk)) { e.target.disabled = false; return toast('Este documento já tem outro perfil verificado.') }
-        const ev = C.sealEvent(sk, { pk: r.pk, age: a, photo: C.photoHash(p.photo), mark }); await net.publish(ev); seals.set(r.pk, C.readSeal(ev, [pk]))
+        const ev = C.sealEvent(sk, { pk: r.pk, age: a, photos: pics.map(C.photoHash), mark }); await net.publish(ev); seals.set(r.pk, C.readSeal(ev, [pk]))
         finish(r.id); d.close(); toast('Selo enviado'); setTimeout(home, 50)
       } catch { e.target.disabled = false; toast('O selo não saiu. Confira a internet e tente de novo.') } }),
     btn('Recusar', () => { finish(r.id); d.close(); setTimeout(home, 50) }, 'leve'))
 }
 async function revoke(who, id) {
-  const s = seals.get(who), ev = C.sealEvent(sk, { pk: who, age: s.age, photo: s.photo, mark: s.mark }, true)
+  let s = seals.get(who)
+  if (!s) { const p = (await net.query({ kinds: [C.KIND], authors: [who], '#d': [C.APP] }).catch(() => [])).map(C.readProfile).filter(Boolean).sort((a, b) => b.at - a.at)[0]; s = { age: 18, at: 0, mark: (p && C.readProof(p, ROBOT.key)?.mark) ?? who } }
+  const ev = C.sealEvent(sk, { pk: who, age: s.age, mark: s.mark }, true)
   if (ev.created_at <= s.at) { await new Promise(r => setTimeout(r, 1100)); return revoke(who, id) }
   try { await net.publish(ev); seals.set(who, C.readSeal(ev, [pk])); finish(id); toast('Selo retirado'); home() } catch { toast('Não deu para retirar o selo. Tente de novo.') }
 }

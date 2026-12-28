@@ -5,7 +5,7 @@ import { CITIES, nearest } from './cities.js'
 import * as M from './model.js'
 import * as G from './gap.js'
 import { h, $, paint, toast, sheet, btn } from './ui.js'
-import { VERIFIERS } from './config.js'
+import { VERIFIERS, ROBOT, MODERATORS } from './config.js'
 
 const COLORS = ['azul', 'rosa', 'verde', 'amarelo']
 const color = pk => COLORS[parseInt(pk.slice(0, 6), 16) % 4]
@@ -14,9 +14,9 @@ const color = pk => COLORS[parseInt(pk.slice(0, 6), 16) % 4]
 const KEY = 'correio-elegante'
 const fresh = () => ({ sk: '', me: null, wants: {}, geo: null, far: false, day: null, seen: {}, likes: {}, talks: {}, ended: {}, pub: 0, relays: RELAYS,
   log: {}, priv: {}, skip: {}, nets: null, anchor: null, peers: 0, dirty: true, share: false, shared: 0, merged: 0, verifiers: VERIFIERS, seal: null,
-  dates: [], looks: {}, denied: {}, kept: {}, focus: [], block: {}, due: {}, met: {}, paused: null, unpaused: 0, hidden: false, since: 0 })
+  dates: [], looks: {}, denied: {}, kept: {}, focus: [], block: {}, due: {}, met: {}, pics: [], picPub: null, check: null, paused: null, unpaused: 0, hidden: false, since: 0 })
 let S = fresh(), demo = false, net = null, sk = null, pk = '', tab = 'hoje', open = null, stop = [], timer
-const load = () => { try { return { ...fresh(), ...JSON.parse(localStorage.getItem(KEY)) } } catch { return fresh() } }
+const load = () => { try { const s = { ...fresh(), ...JSON.parse(localStorage.getItem(KEY)) }; if (s.me) s.me = C.cleanProfile(s.me); return s } catch { return fresh() } }
 const save = () => { if (!demo) try { localStorage.setItem(KEY, JSON.stringify(S)) } catch { toast('Sem espaço para guardar tudo neste aparelho.') } }
 const today = () => new Date().toLocaleDateString('sv')
 
@@ -58,30 +58,56 @@ async function together() {
 }
 
 // ---------- Selo de identidade ----------
-async function sealsOf(pks) {
-  const out = []; if (!S.verifiers.length) return out
-  for (let i = 0; i < pks.length; i += 50) for (const ev of await net.query({ kinds: [C.KIND], authors: S.verifiers, '#d': pks.slice(i, i + 50).map(p => C.SEAL + p) })) { const s = C.readSeal(ev, S.verifiers); if (s) out.push(s) }
+const robot = () => S.robot ?? ROBOT, judges = () => [...new Set([...S.verifiers, ...MODERATORS])]
+async function sealsOf(pks, marks = []) {
+  const out = [], V = judges(); if (!V.length) return out
+  for (let i = 0; i < marks.length; i += 50) for (const ev of await net.query({ kinds: [C.KIND], authors: V, '#u': marks.slice(i, i + 50) })) { const s = C.readSeal(ev, V); if (s?.revoked) out.push(s) }
+  for (let i = 0; i < pks.length; i += 50) for (const ev of await net.query({ kinds: [C.KIND], authors: V, '#d': pks.slice(i, i + 50).map(p => C.SEAL + p) })) { const s = C.readSeal(ev, V); if (s) out.push(s) }
   return out
 }
-async function checkMe() { const s = await sealsOf([pk]), r = s.length ? C.withSeal({ ...S.me, pk }, s) : null; S.seal = r ? { photo: !S.me.photo || !!r.photo, by: r.by, revoked: false } : { none: true, revoked: s.some(x => x.revoked) }; save(); return !!r }
+const sealed = async list => { const proofs = list.map(p => C.readProof(p, robot().key)?.mark).filter(Boolean), s = await sealsOf(list.map(p => p.pk), proofs); return C.oneEach(list.map(p => C.withSeal(p, s, robot().key)).filter(Boolean)) }
+async function checkMe() { const me = { ...S.me, pk }, m = C.readProof(me, robot().key)?.mark, s = await sealsOf([pk], m ? [m] : []), r = C.withSeal(me, s, robot().key); S.seal = r ? { photo: r.photos.length === S.me.photos.length, by: r.by, revoked: false } : { none: true, revoked: s.some(x => x.revoked) }; save(); return !!r }
+
+// ---------- Fotos ----------
+const album = new Map()                                   // só na memória: as fotos dos outros não ficam guardadas neste celular
+async function loadPics(p) {
+  const want = p.photos.filter(x => !album.has(x))
+  if (want.length) for (const ev of await net.query(C.photoFilter(p.pk))) { const d = C.readPhoto(ev), k = d && C.photoHash(d); if (want.includes(k)) album.set(k, d) }
+  return p.photos.map(x => album.get(x)).filter(Boolean)
+}
+async function publishPics() {
+  const key = S.me.photos.join(), used = S.picPub?.n ?? 0; if (S.picPub?.key === key && Date.now() - S.picPub.at < 7 * 864e5) return
+  if (S.picPub) await new Promise(r => setTimeout(r, 1100))
+  for (let i = 0; i < Math.max(used, S.pics.length); i++) await net.publish(S.pics[i] ? C.photoEvent(sk, i, S.pics[i]) : C.sign({ kind: C.KIND, created_at: Math.floor(Date.now() / 1000), content: '', tags: [['d', C.photoTag(i)]] }, sk))
+  S.picPub = { key, n: S.pics.length, at: Date.now() }; save()
+}
+async function dropPics() { const n = S.picPub?.n ?? 0; for (let i = 0; i < n; i++) await net.publish(C.sign({ kind: C.KIND, created_at: Math.floor(Date.now() / 1000), content: '', tags: [['d', C.photoTag(i)]] }, sk)); S.picPub = null; save() }
+function gallery(p, mine) {
+  const box = h('div', { className: 'galeria', tabIndex: 0, ariaLabel: `Fotos de ${p.name}` }), put = L => { box.replaceChildren(...L.map((d, i) => h('figure', null, h('img', { src: d, alt: `Foto ${i + 1} de ${L.length} de ${p.name}` }), L.length > 1 && h('figcaption', null, `${i + 1} de ${L.length}`)))); box.hidden = !L.length }
+  put(mine ? S.pics : p.photos.map(x => album.get(x)).filter(Boolean)); if (!mine) loadPics(p).then(put, () => {})
+  return box
+}
 
 // Quem perde o selo durante uma conversa fica marcado para a outra pessoa.
 async function watchSeals() {
   if (S.seal && !S.seal.none && !(await checkMe()) && S.seal.revoked && tab === 'hoje' && !open) hoje()
   const t = Object.keys(S.talks); if (!t.length) return
-  for (const s of await sealsOf(t)) if (s.revoked && S.talks[s.pk] && !S.talks[s.pk].bad) { S.talks[s.pk].bad = true; save(); if (open === s.pk) drawMsgs(s.pk); else toast(`O verificador retirou o selo de ${S.talks[s.pk].who.name}.`) }
+  for (const s of await sealsOf(t, t.map(p => S.talks[p].who.mark).filter(Boolean)).then(L => L.map(s => ({ ...s, pk: t.find(p => p === s.pk || S.talks[p].who.mark === s.mark) })))) if (s.revoked && S.talks[s.pk] && !S.talks[s.pk].bad) { S.talks[s.pk].bad = true; save(); if (open === s.pk) drawMsgs(s.pk); else toast(`O verificador retirou o selo de ${S.talks[s.pk].who.name}.`) }
 }
 async function start() {
   sk = C.hexToBytes(S.sk); pk = C.getPublicKey(sk)
   AI = null
   if (demo) { const d = await demoNet(pk, S.me); net = d.net; S.verifiers = [d.verifier] } else net = relayNet(S.relays)
+  if (!demo && !S.pics.length && S.me.photos.length) loadPics({ ...S.me, pk }).then(L => { if (L.length === S.me.photos.length) { S.pics = L; save() } }, () => {})
   listen(); clearInterval(timer); timer = setInterval(() => { if (!document.hidden) { listen(); watchSeals().catch(() => {}) } }, 60000)
+  if (S.check) outcome().catch(() => {})
   if (!demo && Date.now() - S.pub > 7 * 864e5) publishMe().catch(() => {})
   watchSeals().catch(() => {}); together().catch(() => {}); if (S.paused && !S.hidden) hide().catch(() => {})
   go('hoje')
 }
 async function publishMe(onTick) {
   if (S.paused) return
+  await publishPics()
   const geo = C.geohash(S.geo[0], S.geo[1])
   await net.publish(C.sign(await C.mine(C.profileTemplate(S.me, geo, pk), C.POW_BITS, onTick), sk))
   S.pub = Date.now(); save()
@@ -173,7 +199,7 @@ function wemet(p) {
 // Pedir ajuda não depende de o outro confirmar nada, e ele não é avisado.
 function danger(w) {
   const d = sheet(h('h2', null, 'Sua segurança vem primeiro'), h('p', null, `${w.name} não é avisado de nada do que você fizer aqui.`), h('a', { className: 'btn', href: 'tel:190' }, 'Ligar para 190, emergência'), h('a', { className: 'btn leve', href: 'tel:180' }, 'Ligar para 180, Central de Atendimento à Mulher'),
-    btn('Bloquear e denunciar', () => { d.close(); block(w, true) }, 'leve'), btn('Fechar', () => d.close(), 'leve'))
+    btn(w.by && w.by !== 'robo' || MODERATORS[0] ? 'Bloquear e denunciar' : 'Bloquear', () => { d.close(); block(w, true) }, 'leve'), btn('Fechar', () => d.close(), 'leve'))
 }
 async function tell(p, when = '') {
   const w = S.talks[p].who, text = `Vou encontrar ${w.name}, ${w.age}, que conheci no Correio Elegante${when ? `, ${when}` : ''}. A identidade foi conferida; o código do perfil é ${p.slice(0, 12)}. Se eu não der notícia até a hora combinada, me ligue.`
@@ -181,7 +207,7 @@ async function tell(p, when = '') {
 }
 
 // ---------- Encontramos alguém ----------
-async function hide() { await new Promise(r => setTimeout(r, 1100)); await net.publish(C.blankEvent(sk, C.geohash(S.geo[0], S.geo[1]))); S.hidden = true; save() }
+async function hide() { await dropPics(); await new Promise(r => setTimeout(r, 1100)); await net.publish(C.blankEvent(sk, C.geohash(S.geo[0], S.geo[1]))); S.hidden = true; save() }
 function pause(p) { S.paused = { pk: p, name: S.talks[p].who.name, at: Date.now() }; S.hidden = false; S.day = null; save(); toast('Perfis pausados. Que seja bom!'); hide().catch(() => toast('O perfil será recolhido quando houver internet.')) }
 async function resume() { S.paused = null; S.unpaused = Date.now(); save(); await new Promise(r => setTimeout(r, 1100)); try { await publishMe(); toast('Seu perfil voltou') } catch { S.pub = 0; save(); toast('O perfil volta quando houver internet.') } if (tab === 'hoje' && !open) hoje() }
 function found(p) {
@@ -214,12 +240,13 @@ function olhares() {
 }
 
 // ---------- Hoje ----------
+let turn = 0                                              // só a chamada mais recente pode desenhar a tela
 async function hoje() {
   if (S.paused) return page(h('h1', null, `Você e ${S.paused.name}`), h('p', null, 'Os perfis estão pausados. Ninguém novo aparece para você, e você não aparece para ninguém.'), S.talks[S.paused.pk] && btn('Abrir conversa', () => chat(S.paused.pk)), S.due[S.paused.pk] && btn('Contar como foi o encontro', () => feedback(S.paused.pk), 'leve'), btn('Voltar a procurar', resume, 'leve'))
   const owe = Object.keys(S.due)[0]
   if (owe) return page(h('h1', null, `Como foi com ${S.due[owe].who.name}?`), h('p', null, 'Vocês dois confirmaram o encontro. Conte como foi para receber novas sugestões. Leva um minuto, e a outra pessoa não vê suas respostas.'), btn('Contar como foi', () => feedback(owe)), btn('Me senti em risco', () => danger({ ...S.due[owe].who, pk: owe }), 'leve'))
   if (S.day?.date !== today()) S.day = { date: today(), deck: [], i: 0 }
-  const D = S.day, wait = t => page(h('h1', null, 'Hoje'), h('p', { className: 'quieto', role: 'status' }, t)), here = () => tab === 'hoje' && !open
+  const D = S.day, wait = t => page(h('h1', null, 'Hoje'), h('p', { className: 'quieto', role: 'status' }, t)), my = ++turn, here = () => my === turn && tab === 'hoje' && !open
   if (!S.seal || S.seal.none) { wait('Conferindo sua verificação…'); let ok = false; try { ok = await checkMe() } catch { toast('Sem contato com os mensageiros. Confira a internet.') } if (!here()) return; if (!ok) return needSeal() }
   if (D.i >= D.deck.length && D.deck.length < C.PER_DAY) {
     wait('Lendo os perfis da sua região…')
@@ -230,7 +257,7 @@ async function hoje() {
       const gone = new Map()
       for (const ev of await net.query(f)) { const p = C.readProfile(ev); if (p && !(newest.get(p.pk)?.at >= p.at)) newest.set(p.pk, p); else if (!p && C.isBlank(ev)) gone.set(ev.pubkey, Math.max(ev.created_at, gone.get(ev.pubkey) ?? 0)) }
       newest.delete(pk); for (const [k, at] of gone) if (newest.get(k)?.at <= at) newest.delete(k)
-      const seals = await sealsOf([...newest.keys()]); people = [...newest.values()].map(p => C.withSeal(p, seals)).filter(Boolean)
+      people = await sealed([...newest.values()])
       const skip = new Set([...Object.keys(S.seen), ...Object.keys(S.likes), ...Object.keys(S.talks), ...Object.keys(S.ended), ...D.deck.map(p => p.pk)])
       if (S.dirty) { if (here()) wait('Aprendendo com as suas escolhas…'); await study() }
       D.deck.push(...M.rank(brain(), meAI(), S.wants, C.eligible(S.me, S.wants, people, skip, today()), C.PER_DAY - D.deck.length)); save()
@@ -238,9 +265,9 @@ async function hoje() {
     if (!here()) return
   }
   const p = D.deck[D.i], due = pending(), left = C.ALL.filter(q => !answered().has(q.id)).length
-  const extra = [novas() && h('div', { className: 'dica' }, h('p', null, 'A Casamenteira percebeu algo sobre você.'), btn('Ver os três olhares', olhares, 'leve')),
+  const extra = [novas() > 0 && h('div', { className: 'dica' }, h('p', null, 'A Casamenteira percebeu algo sobre você.'), btn('Ver os três olhares', olhares, 'leve')),
     due && h('div', { className: 'dica' }, h('p', null, asked(due[1]) ? `${due[1].who.name} disse que vocês se encontraram.` : `Você e ${due[1].who.name} se encontraram?`), btn('Responder', () => wemet(due[0]), 'leve')),
-    left && S.asked !== today() && h('div', { className: 'dica' }, h('p', null, 'A Casamenteira tem perguntas novas para você.'), btn('Responder', interview, 'leve'))]
+    left > 0 && S.asked !== today() && h('div', { className: 'dica' }, h('p', null, 'A Casamenteira tem perguntas novas para você.'), btn('Responder', interview, 'leve'))]
   if (!p) return page(h('h1', null, 'Hoje'), D.deck.length >= C.PER_DAY
     ? h('p', null, `Você já viu as ${C.PER_DAY} pessoas de hoje. Amanhã tem mais. Que tal usar o tempo em quem já respondeu?`)
     : h('p', null, D.deck.length ? 'Por enquanto não há mais ninguém que combine com seus filtros.' : 'Ainda não há ninguém verificado por perto que combine com seus filtros. Chamar gente da sua cidade é o que mais ajuda.'),
@@ -257,9 +284,42 @@ function needSeal() {
   page(h('h1', null, 'Falta provar que você é você'), h('p', null, S.seal?.revoked ? 'Seu selo foi retirado pelo verificador. Fale com ele para saber o motivo.' : 'Aqui só aparece quem teve o rosto conferido com um documento oficial. Isso vale para você e para todas as pessoas que você vai ver.'),
     !S.seal?.revoked && btn('Verificar minha identidade', verify), btn('Já recebi o selo', () => { S.seal = null; hoje() }, 'leve'), btn('Conversar com a Casamenteira enquanto isso', interview, 'leve'))
 }
+const ask = (path, body) => fetch(robot().url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json() })
 function verify() {
+  if (!robot().url) return byHand()
+  if (S.check) return outside()
+  const ok = h('input', { type: 'checkbox' })
+  const d = sheet(h('h2', null, 'Verificar identidade'), h('p', null, 'A conferência é feita fora do app, na página da Didit, uma empresa especializada. Separe sua CNH ou carteira de identidade e deixe o rosto bem iluminado.'),
+    h('ul', { className: 'cuidados' }, ['A Didit recebe a foto do documento, seu rosto e as fotos do perfil, para comparar.', 'O Correio Elegante recebe só o resultado. No perfil ficam a idade, as fotos aprovadas e um código que impede contas repetidas.', 'Assim que o resultado chega, o app pede para a Didit apagar seus dados.'].map(x => h('li', null, x))),
+    h('label', { className: 'liga' }, ok, 'Li e autorizo o uso do meu documento e do meu rosto só para esta conferência'),
+    btn('Continuar', async e => { if (!ok.checked) return toast('Marque a autorização para continuar.')
+      e.target.disabled = true; try { const r = await ask('/iniciar', { pk }); if (!/^https:\/\/|^http:\/\/127/.test(r.url)) throw 0; S.check = { ...r, at: Date.now() }; save(); d.close(); outside() } catch { e.target.disabled = false; toast('Não deu para começar agora. Tente de novo mais tarde.') } }),
+    h('button', { type: 'button', className: 'link', onclick: () => { d.close(); byHand() } }, 'Tenho o código de um verificador'), btn('Cancelar', () => d.close(), 'leve'))
+}
+function outside() {
+  const st = h('p', { role: 'status' }, 'Aguardando a conferência…')
+  const d = sheet(h('h2', null, 'Falta a conferência'), h('p', null, 'Toque em abrir, siga os passos e volte para cá. Esta tela se atualiza sozinha.'), h('a', { className: 'btn', href: S.check.url, target: '_blank', rel: 'noopener' }, 'Abrir a verificação'), st,
+    btn('Fechar', () => d.close(), 'leve'), h('button', { type: 'button', className: 'link', onclick: () => { S.check = null; save(); d.close(); verify() } }, 'Recomeçar'))
+  const loop = async () => { if (!d.isConnected || !S.check) return; const m = document.hidden ? '' : await outcome().catch(() => 'Sem contato com a verificação. Tentando de novo…'); if (!S.check) return d.close(); if (m) st.textContent = m; setTimeout(loop, 5000) }
+  loop()
+}
+// Pergunta ao robô. Devolve um texto enquanto falta algo; quando termina, S.check fica vazio.
+async function outcome() {
+  const id = S.check.id, end = t => { S.check = null; save(); toast(t) }; let r = await ask('/resultado', { id })
+  if (r.status === 'Approved') r = await ask('/resultado', { id, photos: S.pics })
+  if (r.status === 'Menor') { await ask('/apagar', { id }).catch(() => {}); await hide().catch(() => {}); try { localStorage.removeItem(KEY) } catch {} paint(h('main', null, h('h1', null, 'Só para maiores de 18 anos'), h('p', null, 'O documento mostra que você ainda não tem 18 anos. O perfil foi retirado.'))); S.check = null; clearInterval(timer); return }
+  if (r.status === 'Declined') { ask('/apagar', { id }).catch(() => {}); return end('A verificação não foi aprovada. Confira a luz e o documento e tente de novo.') }
+  if (['Expired', 'Abandoned', 'Kyc Expired'].includes(r.status)) return end('A verificação expirou. Comece de novo.')
+  if (r.status === 'In Review') return 'Em análise. Pode fechar e voltar mais tarde.'
+  if (r.status !== 'Approved') return 'Aguardando a conferência…'
+  const a = C.readProof({ pk, proof: r.proof }, robot().key); if (!a) return end('O comprovante recebido não é válido.')
+  S.me.proof = r.proof; S.me.age = a.age; S.check = null; S.pub = 0; save(); ask('/apagar', { id }).catch(() => {})
+  await publishMe().catch(() => {}); await checkMe(); const no = S.me.photos.length - a.photos.length
+  toast(no ? `Identidade verificada. ${no} ${no === 1 ? 'foto não foi aprovada' : 'fotos não foram aprovadas'}.` : 'Identidade verificada'); go('hoje')
+}
+function byHand() {
   const inp = h('textarea', { rows: 3, value: S.verifiers[0] ?? '', autocomplete: 'off', placeholder: '64 letras e números' })
-  const d = sheet(h('h2', null, 'Verificar identidade'), h('ol', { className: 'cuidados' }, ['Combine com um verificador, ao vivo ou por vídeo.', 'Separe um documento oficial com foto: CNH ou carteira de identidade.', 'Mostre o documento e o seu rosto, e diga o número que vai aparecer aqui.'].map(x => h('li', null, x))),
+  const d = sheet(h('h2', null, 'Verificar identidade'), !robot().url && h('p', null, 'A verificação automática ainda não foi ligada neste site. Por enquanto, só com o código de um verificador.'), h('ol', { className: 'cuidados' }, ['Combine com um verificador, ao vivo ou por vídeo.', 'Separe um documento oficial com foto: CNH ou carteira de identidade.', 'Mostre o documento e o seu rosto, e diga o número que vai aparecer aqui.'].map(x => h('li', null, x))),
     h('p', null, 'O documento não é enviado nem fotografado. O selo publica só que você é maior de idade, sua idade e que a foto é sua.'),
     h('label', null, 'Código do verificador', inp, h('small', null, 'Use só o código recebido diretamente de quem você confia: o app passa a acreditar em todos os selos dele.')),
     btn('Pedir verificação', async e => {
@@ -341,7 +401,7 @@ function card(p, mine) {
   const bet = !mine && Object.keys(S.log).length >= 5 ? M.reasons(brain(), meAI(), S.wants, p) : []
   const other = C.ALL.map(q => q.id).filter(id => p.answers[id] !== undefined && !c.met.includes(id) && !c.unmet.includes(id))
   return h('article', { className: 'bilhete ' + color(p.pk) },
-    p.photo && h('img', { src: p.photo, alt: `Foto de ${p.name}` }),
+    p.photos?.length ? gallery(p, mine) : null,
     h('h2', null, `${p.name}, ${p.age}`), h('p', { className: 'onde' }, p.city + (!mine || S.seal && !S.seal.none ? '. Identidade verificada' : '. Ainda não verificado')),
     p.open && (mine || S.me.gender === 'h') && h('p', null, 'Quando der par, pode escrever primeiro.'),
     Object.entries(p.prompts).map(([k, t]) => h('blockquote', null, h('span', null, C.PROMPTS[k] + ' '), t)),
@@ -354,11 +414,11 @@ function card(p, mine) {
       !mine && h('button', { type: 'button', className: 'link', onclick: () => block(p) }, `Bloquear ${p.name}`)))
 }
 function block(p, safety) {
-  const why = h('textarea', { rows: 2, maxLength: 1000, placeholder: 'O que aconteceu? (opcional)', ariaLabel: 'Motivo da denúncia' }), rep = h('input', { type: 'checkbox', checked: !!safety })
+  const why = h('textarea', { rows: 2, maxLength: 1000, placeholder: 'O que aconteceu? (opcional)', ariaLabel: 'Motivo da denúncia' }), to = p.by && p.by !== 'robo' ? p.by : MODERATORS[0], rep = h('input', { type: 'checkbox', checked: !!safety && !!to })
   const d = sheet(h('h2', null, `Bloquear ${p.name}?`), h('p', null, 'Este perfil some do seu celular e não consegue mais falar com você.'),
-    h('label', { className: 'liga' }, rep, 'Denunciar também a quem verificou esta pessoa, que pode retirar o selo'), why,
+    to ? [h('label', { className: 'liga' }, rep, 'Denunciar também à moderação, que pode retirar o selo desta pessoa'), why] : null,
     h('p', null, 'Em caso de ameaça, golpe ou agressão, guarde as mensagens e procure a polícia: 190 em emergência, 180 para violência contra a mulher.'),
-    btn('Bloquear', async () => { d.close(); if (rep.checked) { const v = p.by ?? S.verifiers[0]; try { await net.publish(C.toVerifier(sk, v, { type: 'denuncia', cat: safety ? 'seguranca' : '', who: p.pk, text: why.value })) } catch { toast('A denúncia não saiu: sem contato com os mensageiros.') } } const t = S.talks[p.pk]; S.block[p.pk] = 1; delete S.looks[p.pk]; delete S.due[p.pk]; if (S.paused?.pk === p.pk) resume(); S.ended[p.pk] = Date.now(); delete S.talks[p.pk]; delete S.likes[p.pk]
+    btn('Bloquear', async () => { d.close(); if (rep.checked) { const v = to; try { await net.publish(C.toVerifier(sk, v, { type: 'denuncia', cat: safety ? 'seguranca' : '', who: p.pk, text: why.value })) } catch { toast('A denúncia não saiu: sem contato com os mensageiros.') } } const t = S.talks[p.pk]; S.block[p.pk] = 1; delete S.looks[p.pk]; delete S.due[p.pk]; if (S.paused?.pk === p.pk) resume(); S.ended[p.pk] = Date.now(); delete S.talks[p.pk]; delete S.likes[p.pk]
       if (S.day?.deck[S.day.i]?.pk === p.pk) S.day.i++
       save(); listen(); go(t ? 'conversas' : 'hoje'); toast('Perfil bloqueado') }), btn('Cancelar', () => d.close(), 'leve'))
 }
@@ -436,12 +496,12 @@ function menu(p) {
 }
 // Não sair também é informação, mas só ensina sobre gosto quando a falta de vontade foi minha.
 const reason = w => new Promise(ok => { const d = sheet(h('h2', null, 'Vocês não chegaram a se encontrar'), h('p', null, `Por quê? ${w.name} não vê.`), [['Não senti vontade', 0], ['Queria, mas não deu para combinar', .8], ['A outra pessoa não quis ou sumiu', null], ['Prefiro não dizer', null]].map(([t, v]) => btn(t, () => { if (v != null) learn(w, 1, v); d.close() }, 'leve'))); d.addEventListener('close', () => ok()) })
-async function shrink(file) {
+async function shrink(file, max = 24000, sizes = [480, 400, 320, 240]) {
   const img = await createImageBitmap(file), c = document.createElement('canvas')
-  for (const size of [480, 400, 320, 240]) for (const q of [.75, .6, .45]) {
+  for (const size of sizes) for (const q of [.8, .65, .5]) {
     const k = Math.min(1, size / Math.max(img.width, img.height)); c.width = img.width * k; c.height = img.height * k
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height)  // redesenhar também apaga o GPS embutido na foto
-    const u = c.toDataURL('image/jpeg', q); if (u.length < 24000) return u
+    const u = c.toDataURL('image/jpeg', q); if (u.length <= max) return u
   }
   throw new Error('grande')
 }
@@ -452,7 +512,7 @@ function perfil() {
   page(h('h1', null, 'Meu perfil'), h('p', { className: 'quieto' }, 'É assim que os outros veem você.'), card({ ...S.me, pk }, true),
     btn('Editar perfil', () => form(0)), btn('Conversar com a Casamenteira', interview, 'leve'),
     btn('Três olhares sobre você', olhares, 'leve'),
-    h('h2', null, 'Verificação'), h('p', null, S.seal && !S.seal.none ? (S.seal.photo ? 'Identidade verificada com documento.' : 'Identidade verificada, mas a foto mudou depois. Peça uma nova verificação para ela aparecer.') : 'Sem o selo, seu perfil não aparece para ninguém.'), !demo && btn(S.seal && !S.seal.none ? 'Pedir nova verificação' : 'Verificar minha identidade', verify, 'leve'),
+    h('h2', null, 'Verificação'), h('p', null, S.seal && !S.seal.none ? (S.seal.photo ? 'Identidade verificada com documento.' : 'Identidade verificada, mas há foto que não foi conferida. Ela só aparece para os outros depois de uma nova verificação.') : 'Sem o selo, seu perfil não aparece para ninguém.'), !demo && btn(S.seal && !S.seal.none ? 'Pedir nova verificação' : 'Verificar minha identidade', verify, 'leve'),
     h('h2', null, 'O que a IA já sabe'), h('p', null, `${Object.keys(S.me.answers).length + Object.keys(S.priv).length} respostas suas e ${signals()} ${signals() === 1 ? 'sinal' : 'sinais'} de curtidas, conversas e encontros. ` + (S.peers ? `Também usa o aprendizado de ${S.peers} celulares.` : 'Por enquanto, aprende só com você.')),
     h('label', { className: 'liga' }, h('input', { type: 'checkbox', checked: S.share, onchange: e => { S.share = e.target.checked; S.merged = 0; save() } }), 'Ajudar a rede a aprender: uma vez por semana, enviar sem identificação só os números do modelo, com ruído. Respostas e escolhas não vão.'),
     h('button', { type: 'button', className: 'link', onclick: () => { S.log = {}; S.dates = []; S.looks = {}; S.focus = []; S.kept = {}; S.nets = S.anchor = null; S.peers = 0; S.dirty = true; AI = null; save(); toast('A IA esqueceu suas escolhas'); perfil() } }, 'Fazer a IA esquecer minhas escolhas'),
@@ -470,8 +530,8 @@ function backup() {
   const a = h('input', { type: 'password', autocomplete: 'new-password', minLength: 10 })
   const d = sheet(h('h2', null, 'Guardar cópia'), h('p', null, 'O arquivo leva sua identidade, suas respostas e seus pares, trancados com esta senha. As mensagens não vão junto.'), h('label', null, 'Senha (10 letras ou mais)', a),
     btn('Baixar arquivo', () => { if (a.value.length < 10) return toast('Use pelo menos 10 letras.')
-      const bare = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { ...v, photo: '' }]))
-      const text = C.seal({ ...S, day: null, likes: bare(S.likes), nets: null, anchor: null, dirty: true, merged: 0, talks: Object.fromEntries(Object.entries(S.talks).map(([k, t]) => [k, { ...t, who: { ...t.who, photo: '' }, msgs: [] }])) }, a.value)
+      const bare = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v]))
+      const text = C.seal({ ...S, day: null, likes: bare(S.likes), nets: null, anchor: null, dirty: true, merged: 0, talks: Object.fromEntries(Object.entries(S.talks).map(([k, t]) => [k, { ...t, msgs: [] }])), pics: [] }, a.value)
       const u = URL.createObjectURL(new Blob([text], { type: 'application/json' })); h('a', { href: u, download: 'correio-elegante-copia.json' }).click(); setTimeout(() => URL.revokeObjectURL(u), 5000); d.close() }), btn('Cancelar', () => d.close(), 'leve'))
 }
 function restore() {
@@ -482,7 +542,7 @@ function restore() {
 function wipe() {
   const d = sheet(h('h2', null, 'Apagar meu perfil?'), h('p', null, 'O app apaga tudo deste celular e pede aos mensageiros que apaguem o perfil. A maioria obedece, mas ninguém consegue garantir que não existam cópias.'),
     btn('Apagar', async () => { try {
-      const t = Math.floor(Date.now() / 1000)
+      const t = Math.floor(Date.now() / 1000); await dropPics()
       await net.publish(C.blankEvent(sk, C.geohash(S.geo[0], S.geo[1])))
       await net.publish(C.sign({ kind: 5, created_at: t, content: '', tags: [['a', `${C.KIND}:${pk}:${C.APP}`], ['k', String(C.KIND)]] }, sk)).catch(() => {})
       localStorage.removeItem(KEY); location.reload() } catch { toast('Sem contato com os mensageiros. O perfil não foi apagado; tente de novo com internet.') } }), btn('Cancelar', () => d.close(), 'leve'))
@@ -493,25 +553,27 @@ let F
 const chips = (opts, isOn, toggle, multi) => { const box = h('div', { className: 'chips', role: 'group' }); const draw = () => box.replaceChildren(...opts.map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(!!isOn(v)), onclick: () => { toggle(v); draw() } }, t))); draw(); return box }
 const CORE = C.QUESTIONS.slice(0, 5), LAST = CORE.length + 2
 function form(step) {
-  if (step === 0) F = S.me ? structuredClone({ ...S.me, wants: S.wants, geo: S.geo }) : F ?? { name: '', age: '', gender: '', seek: [], range: [25, 45], city: '', photo: '', answers: {}, prompts: {}, wants: {}, geo: null }
+  if (step === 0) F = S.me ? structuredClone({ ...S.me, wants: S.wants, geo: S.geo, pics: S.pics }) : F ?? { name: '', age: '', gender: '', seek: [], range: [25, 45], city: '', pics: [], answers: {}, prompts: {}, wants: {}, geo: null }
   draw(step)
 }
 function draw(step) {
   const foot = (ok, label = 'Continuar') => h('div', { className: 'acoes' }, btn('Voltar', () => step ? draw(step - 1) : S.me ? go('perfil') : welcome(), 'leve'), btn(label, () => { const e = ok(); e ? toast(e) : draw(step + 1) }))
   const wrap = (...k) => paint(h('main', { className: 'form' }, h('progress', { max: LAST + 1, value: step + 1, ariaLabel: 'Andamento' }), k))
   if (step === 0) {
-    const num = (v, set, l) => h('label', null, l, h('input', { type: 'number', inputMode: 'numeric', min: 18, max: 110, value: v, oninput: e => set(Number(e.target.value)) }))
+    // Lista fechada: não existe opção abaixo de 18, nem para si nem para quem procura.
+    const ages = (v, set, l, from = 18) => { const e = h('select', { ariaLabel: l, onchange: () => set(Number(e.value)) }, !v && h('option', { value: '' }, 'Escolha'), [...Array(100 - from)].map((_, i) => h('option', { value: from + i, selected: from + i === v }, String(from + i)))); return h('label', null, l, e) }
+    const span = h('div', { className: 'dois' }), range = () => span.replaceChildren(ages(F.range[0], v => { F.range = [v, Math.max(v, F.range[1])]; range() }, 'De (idade)'), ages(F.range[1], v => F.range[1] = v, 'Até', F.range[0])); F.range = [Math.max(18, F.range[0]), Math.max(18, F.range[1])]; range()
     const city = h('select', { onchange: e => { const c = CITIES[e.target.value]; if (c) { F.city = c[0]; F.geo = [c[1], c[2]] } } })
     const cities = () => city.replaceChildren(h('option', { value: '' }, 'Escolha'), ...CITIES.map((c, i) => h('option', { value: i, selected: c[0] === F.city }, c[0]))); cities()
     const who = h('div'), first = () => who.replaceChildren(...(F.gender === 'm' && F.seek.includes('h') ? [h('h3', null, 'Quando der par com um homem'), chips([[false, 'Eu começo'], [true, 'Pode me escrever primeiro']], v => !!F.open === v, v => F.open = v), h('p', { className: 'quieto pequeno' }, 'Se você começa, ele só consegue escrever depois da sua primeira mensagem. Dá para mudar quando quiser, e vale para os próximos pares.')] : [])); first()
     return wrap(h('h1', null, 'Sobre você'),
       h('label', null, 'Como quer ser chamado', h('input', { value: F.name, maxLength: 30, autocomplete: 'off', oninput: e => F.name = e.target.value }), h('small', null, 'Um apelido basta. Não use o nome completo.')),
-      num(F.age, v => F.age = v, 'Idade'), h('h3', null, 'Você é'), chips(Object.entries(C.GENDERS), v => F.gender === v, v => { F.gender = v; first() }),
+      ages(F.age, v => F.age = v, 'Idade'), h('h3', null, 'Você é'), chips(Object.entries(C.GENDERS), v => F.gender === v, v => { F.gender = v; first() }),
       h('h3', null, 'Quer conhecer'), chips(Object.entries(C.GENDERS), v => F.seek.includes(v), v => { F.seek = F.seek.includes(v) ? F.seek.filter(x => x !== v) : [...F.seek, v]; first() }), who,
-      h('div', { className: 'dois' }, num(F.range[0], v => F.range[0] = v, 'De (idade)'), num(F.range[1], v => F.range[1] = v, 'Até')),
+      span,
       h('label', null, 'Cidade mais próxima', city), btn('Usar minha localização', () => navigator.geolocation ? navigator.geolocation.getCurrentPosition(g => { // arredonda já na entrada: o ponto exato nunca é guardado
         const la = Math.round(g.coords.latitude * 10) / 10, lo = Math.round(g.coords.longitude * 10) / 10, [c, dist] = nearest(la, lo); F.geo = [la, lo]; F.city = dist < .5 ? c[0] : `Interior, perto de ${c[0]}`; cities(); toast('Região: ' + F.city) }, () => toast('Localização não liberada. Escolha a cidade na lista.')) : toast('Escolha a cidade na lista.'), 'leve'),
-      foot(() => !F.name.trim() ? 'Escreva como quer ser chamado.' : !F.age ? 'Escreva sua idade.' : F.age < 18 ? 'Este app é só para maiores de 18 anos.' : !Number.isInteger(F.age) || F.age > 110 ? 'Confira a idade.' : !F.gender || !F.seek.length ? 'Diga quem você é e quem quer conhecer.' : !(F.range[0] >= 18 && F.range[1] >= F.range[0]) ? 'Confira a faixa de idade.' : !F.geo ? 'Escolha a cidade.' : ''))
+      foot(() => !F.name.trim() ? 'Escreva como quer ser chamado.' : !F.age ? 'Escolha sua idade.' : F.age < 18 ? 'Este app é só para maiores de 18 anos.' : !Number.isInteger(F.age) || F.age > 110 ? 'Confira a idade.' : !F.gender || !F.seek.length ? 'Diga quem você é e quem quer conhecer.' : !(F.range[0] >= 18 && F.range[1] >= F.range[0]) ? 'Confira a faixa de idade.' : !F.geo ? 'Escolha a cidade.' : ''))
   }
   const q = CORE[step - 1]
   if (q) {
@@ -522,27 +584,30 @@ function draw(step) {
       h('label', { className: 'liga' }, h('input', { type: 'checkbox', checked: w.must, onchange: e => w.must = e.target.checked }), 'Indispensável: não me mostre quem não atende'), foot(() => ''))
   }
   if (step === CORE.length + 1) {
-    const prev = h('div', { className: 'previa' }), show = () => prev.replaceChildren(...(F.photo ? [h('img', { src: F.photo, alt: 'Sua foto' }), btn('Tirar foto do perfil', () => { F.photo = ''; show() }, 'leve')] : [])); show()
-    const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { try { F.photo = await shrink(file.files[0]); show() } catch { toast('Não deu para usar esta foto.') } } })
+    const prev = h('div', { className: 'previa' }), add = btn('Escolher fotos', () => file.click(), 'leve')
+    const show = () => { prev.replaceChildren(...F.pics.map((d, i) => h('figure', null, h('img', { src: d, alt: `Sua foto ${i + 1}` }), h('button', { type: 'button', className: 'link', onclick: () => { F.pics.splice(i, 1); show() } }, 'Tirar'), i ? h('button', { type: 'button', className: 'link', onclick: () => { F.pics.unshift(...F.pics.splice(i, 1)); show() } }, 'Pôr em 1º') : h('span', null, 'Principal')))); add.hidden = F.pics.length >= C.MAX_PHOTOS; add.textContent = F.pics.length ? 'Escolher mais fotos' : 'Escolher fotos' }
+    const file = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: async () => { const L = [...file.files]; file.value = ''; let bad = 0
+      for (const f of L.slice(0, C.MAX_PHOTOS - F.pics.length)) try { const d = await shrink(f, C.PHOTO_MAX, [1080, 900, 720, 600, 480, 360]); if (!F.pics.includes(d)) F.pics.push(d) } catch { bad++ }
+      show(); if (bad) toast('Uma ou mais fotos não puderam ser usadas.'); else if (L.length && F.pics.length >= C.MAX_PHOTOS) toast(`O limite é de ${C.MAX_PHOTOS} fotos.`) } }); show()
     return wrap(h('h1', null, 'Nas suas palavras'), h('p', null, 'Complete ao menos uma. É daqui que as conversas começam.'),
       Object.entries(C.PROMPTS).map(([k, t]) => h('label', null, t + '…', h('textarea', { rows: 2, maxLength: 160, value: F.prompts[k] ?? '', oninput: e => F.prompts[k] = e.target.value }))),
-      h('h3', null, 'Foto'), h('p', null, 'É opcional. No perfil, qualquer pessoa vê. Se preferir, deixe sem e mande só na conversa.'), prev, file, btn('Escolher foto', () => file.click(), 'leve'),
+      h('h3', null, 'Fotos'), h('p', null, `Até ${C.MAX_PHOTOS}, e são opcionais. Só aparecem as que tiverem o seu rosto conferido na verificação. No perfil, qualquer pessoa pode ver e copiar; se preferir, mande só na conversa.`), prev, file, add,
       foot(() => Object.values(F.prompts).some(x => x.trim()) ? '' : 'Complete ao menos uma frase.'))
   }
   const ok = h('input', { type: 'checkbox' })
   const b = btn('Publicar perfil', async () => {
     if (!ok.checked) return toast('Marque que você leu e concorda.')
     b.disabled = true; const old = S, first = !S.me
-    S = { ...S, sk: S.sk || C.bytesToHex(C.generateSecretKey()), me: C.cleanProfile(F), wants: F.wants, geo: F.geo, day: null }
+    S = { ...S, sk: S.sk || C.bytesToHex(C.generateSecretKey()), me: C.cleanProfile({ ...F, photos: F.pics.map(C.photoHash) }), pics: F.pics, wants: F.wants, geo: F.geo, day: null }
     try { if (!net) { sk = C.hexToBytes(S.sk); pk = C.getPublicKey(sk); net = relayNet(S.relays) }
       b.textContent = 'Publicando…'; await publishMe(); toast('Perfil publicado'); S.seal = null; S.dirty = true; if (first) { await start(); interview() } else go('hoje') }
     catch { S = old; if (first) { net?.close?.(); net = null } b.disabled = false; b.textContent = 'Publicar perfil'; toast('Não deu para publicar. Confira a internet e tente de novo.') } })
   wrap(h('h1', null, 'O que fica público'), h('p', null, 'Para as pessoas acharem você sem uma empresa no meio, seu perfil fica aberto na rede.'),
-    h('h3', null, 'Qualquer pessoa pode ver'), h('ul', { className: 'cuidados' }, ['Apelido, idade, gênero e quem você quer conhecer', 'Região aproximada (um quadro de uns 40 por 20 km)', 'Suas respostas, suas frases e a foto, se colocou'].map(x => h('li', null, x))),
+    h('h3', null, 'Qualquer pessoa pode ver'), h('ul', { className: 'cuidados' }, ['Apelido, idade, gênero e quem você quer conhecer', 'Região aproximada (um quadro de uns 40 por 20 km)', 'Suas respostas, suas frases e as fotos, se colocou'].map(x => h('li', null, x))),
     h('h3', null, 'Só você sabe'), h('ul', { className: 'cuidados' }, ['O que você aceita ou não na outra pessoa', 'Suas curtidas e o que achou dos encontros', 'Sua localização exata, que o app não guarda'].map(x => h('li', null, x))),
     h('h3', null, 'Só o par consegue ler'), h('ul', { className: 'cuidados' }, ['Bilhetes e mensagens'].map(x => h('li', null, x))),
     h('p', null, 'Quem você quer conhecer pode revelar sua orientação sexual. Se isso for um risco para você, não publique.'),
-    h('h3', null, 'Depois de publicar'), h('p', null, 'Um verificador confere seu rosto com um documento oficial. Sem isso, seu perfil não aparece.'),
+    h('h3', null, 'Depois de publicar'), h('p', null, 'Seu rosto é conferido com um documento oficial, fora do app. Sem isso, seu perfil não aparece.'),
     h('label', { className: 'liga' }, ok, 'Tenho 18 anos ou mais, li e concordo em publicar essas informações'),
     h('div', { className: 'acoes' }, btn('Voltar', () => draw(step - 1), 'leve'), b))
 }
