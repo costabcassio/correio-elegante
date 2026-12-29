@@ -11,7 +11,7 @@ const color = pk => COLORS[parseInt(pk.slice(0, 6), 16) % 4]
 
 // ---------- Estado, guardado só neste aparelho ----------
 const KEY = 'correio-elegante'
-const fresh = () => ({ sk: '', me: null, wants: {}, geo: null, far: false, day: null, seen: {}, likes: {}, talks: {}, ended: {}, pub: 0, relays: RELAYS,
+const fresh = () => ({ sk: '', me: null, wants: {}, geo: null, km: 25, gps: false, gpsAt: 0, day: null, seen: {}, likes: {}, talks: {}, ended: {}, pub: 0, relays: RELAYS,
   log: {}, priv: {}, skip: {}, nets: null, anchor: null, peers: 0, dirty: true, share: false, shared: 0, merged: 0, group: '',
   dates: [], looks: {}, denied: {}, kept: {}, focus: [], block: {}, due: {}, met: {}, pics: [], picPub: null, paused: null, unpaused: 0, hidden: false, since: 0 })
 let S = fresh(), demo = false, net = null, sk = null, pk = '', tab = 'hoje', open = null, stop = [], timer
@@ -86,7 +86,7 @@ async function start() {
   if (!demo && !S.pics.length && S.me.photos.length) loadPics({ ...S.me, pk }).then(L => { if (L.length === S.me.photos.length) { S.pics = L; save() } }, () => {})
   listen(); clearInterval(timer); timer = setInterval(() => { if (!document.hidden) listen() }, 60000)
   if (!demo && Date.now() - S.pub > 7 * 864e5) publishMe().catch(() => {})
-  together().catch(() => {}); if (S.paused && !S.hidden) hide().catch(() => {})
+  together().catch(() => {}); follow().catch(() => {}); if (S.paused && !S.hidden) hide().catch(() => {})
   go('hoje')
 }
 async function publishMe(onTick) {
@@ -224,6 +224,18 @@ function olhares() {
 }
 
 // ---------- Hoje ----------
+// ---------- Onde a pessoa está ----------
+const kmTo = p => (p.geo && S.geo ? C.distance(S.geo, C.center(p.geo)) : Infinity)
+const away = p => { const d = kmTo(p); return !Number.isFinite(d) ? '' : d < 5 ? ', a menos de 5 km' : `, a uns ${d < 20 ? Math.round(d) : Math.round(d / 5) * 5} km` }
+const kmName = k => (k ? `Até ${k} km` : 'Qualquer distância')
+const place = (la, lo) => { const [c, dist] = nearest(la, lo); return { geo: C.center(C.geohash(la, lo)), city: dist < .3 ? c[0] : `Perto de ${c[0]}` } }
+const locate = () => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(g => ok(place(g.coords.latitude, g.coords.longitude)), no, { timeout: 12000, maximumAge: 6e5 }) : no(new Error('sem localização')))
+// Só enquanto o app está aberto, e só para quem escolheu usar a localização. Mudou de lugar, o perfil muda junto.
+async function follow() {
+  if (demo || !S.gps || S.paused || Date.now() - S.gpsAt < 18e5) return
+  S.gpsAt = Date.now(); const w = await locate(); if (C.geohash(...w.geo) === C.geohash(...S.geo)) return save()
+  S.geo = w.geo; S.me.city = w.city; if (S.day) S.day.deck.length = S.day.i; save(); await publishMe(); if (tab === 'hoje' && !open) hoje()
+}
 let turn = 0                                              // só a chamada mais recente pode desenhar a tela
 async function hoje() {
   if (S.paused) return page(h('h1', null, `Você e ${S.paused.name}`), h('p', null, 'Os perfis estão pausados. Ninguém novo aparece para você, e você não aparece para ninguém.'), S.talks[S.paused.pk] && btn('Abrir conversa', () => chat(S.paused.pk)), S.due[S.paused.pk] && btn('Contar como foi o encontro', () => feedback(S.paused.pk), 'leve'), btn('Voltar a procurar', resume, 'leve'))
@@ -234,12 +246,11 @@ async function hoje() {
   if (D.i >= D.deck.length && D.deck.length < C.PER_DAY) {
     wait('Lendo os perfis da sua região…')
     try {
-      const near = new Set(C.around(...S.geo))
       const newest = new Map()
       const gone = new Map()
       for (const ev of await net.query(C.profileFilter(gk))) { const p = C.readProfile(ev, gk); if (p && !(newest.get(p.pk)?.at >= p.at)) newest.set(p.pk, p); else if (!p && C.isBlank(ev, gk)) gone.set(ev.pubkey, Math.max(ev.created_at, gone.get(ev.pubkey) ?? 0)) }
       newest.delete(pk); for (const [k, at] of gone) if (newest.get(k)?.at <= at) newest.delete(k)
-      people = [...newest.values()].filter(p => S.far || near.has(p.geo))
+      people = [...newest.values()].filter(p => !S.km || kmTo(p) <= S.km)
       const skip = new Set([...Object.keys(S.seen), ...Object.keys(S.likes), ...Object.keys(S.talks), ...Object.keys(S.ended), ...D.deck.map(p => p.pk)])
       if (S.dirty) { if (here()) wait('Aprendendo com as suas escolhas…'); await study() }
       D.deck.push(...M.rank(brain(), meAI(), S.wants, C.eligible(S.me, S.wants, people, skip, today()), C.PER_DAY - D.deck.length)); save()
@@ -252,10 +263,11 @@ async function hoje() {
     left > 0 && S.asked !== today() && h('div', { className: 'dica' }, h('p', null, 'A Casamenteira tem perguntas novas para você.'), btn('Responder', interview, 'leve'))]
   if (!p) return page(h('h1', null, 'Hoje'), D.deck.length >= C.PER_DAY
     ? h('p', null, `Você já viu as ${C.PER_DAY} pessoas de hoje. Amanhã tem mais. Que tal usar o tempo em quem já respondeu?`)
-    : h('p', null, D.deck.length ? 'Por enquanto não há mais ninguém que combine com seus filtros.' : 'Ainda não há ninguém no seu grupo, por perto, que combine com seus filtros. Convide mais gente em Meu perfil.'),
+    : h('p', null, D.deck.length ? 'Por enquanto não há mais ninguém que combine com seus filtros.' : 'Ainda não há ninguém por perto que combine com seus filtros. Cada convite aumenta a rede e as suas chances.'),
     extra, Object.keys(S.talks).length ? btn('Ver conversas', () => go('conversas')) : null,
     D.deck.length < C.PER_DAY && btn('Procurar de novo', hoje, 'leve'),
-    D.deck.length < C.PER_DAY && !S.far && btn('Procurar em qualquer lugar', () => { S.far = true; save(); hoje() }, 'leve'))
+    D.deck.length < C.PER_DAY && !demo && btn('Convidar alguém', invite, 'leve'),
+    D.deck.length < C.PER_DAY && S.km > 0 && btn((k => k ? `Procurar até ${k} km` : 'Procurar em qualquer distância')(C.RADIUS[C.RADIUS.indexOf(S.km) + 1]), () => { S.km = C.RADIUS[C.RADIUS.indexOf(S.km) + 1] ?? 0; save(); hoje() }, 'leve'))
   page(D.i === 0 && extra, h('div', { className: 'topo' }, h('h1', null, 'Hoje'), h('span', null, `${D.i + 1} de ${D.deck.length}`)), card(p),
     h('div', { className: 'acoes' }, btn('Agora não', () => next(p), 'leve'), btn('Mandar bilhete', e => like(p, e.target))),
     h('p', { className: 'quieto pequeno' }, `${p.name} só descobre se também mandar um para você.`))
@@ -331,7 +343,7 @@ function card(p, mine) {
   const other = C.ALL.map(q => q.id).filter(id => p.answers[id] !== undefined && !c.met.includes(id) && !c.unmet.includes(id))
   return h('article', { className: 'bilhete ' + color(p.pk) },
     p.photos?.length ? gallery(p, mine) : null,
-    h('h2', null, `${p.name}, ${p.age}`), h('p', { className: 'onde' }, p.city),
+    h('h2', null, `${p.name}, ${p.age}`), h('p', { className: 'onde' }, p.city + (mine ? '' : away(p))),
     p.open && (mine || S.me.gender === 'h') && h('p', null, 'Quando der par, pode escrever primeiro.'),
     Object.entries(p.prompts).map(([k, t]) => h('blockquote', null, h('span', null, C.PROMPTS[k] + ' '), t)),
     h('div', { className: 'papel' },
@@ -433,16 +445,17 @@ async function shrink(file, max = 24000, sizes = [480, 400, 320, 240]) {
 }
 
 // ---------- Meu perfil ----------
+const radius = (v, set) => h('select', { ariaLabel: 'Mostrar pessoas', onchange: e => set(Number(e.target.value)) }, C.RADIUS.map(k => h('option', { value: k, selected: k === v }, kmName(k))))
 function perfil() {
   const f = S.relays.join('\n')
   page(h('h1', null, 'Meu perfil'), h('p', { className: 'quieto' }, 'É assim que os outros veem você.'), card({ ...S.me, pk }, true),
     btn('Editar perfil', () => form(0)), btn('Conversar com a Casamenteira', interview, 'leve'),
     btn('Três olhares sobre você', olhares, 'leve'),
-    h('h2', null, 'Seu grupo'), h('p', null, 'Só quem tem o código deste grupo vê os perfis e as fotos dele, inclusive os seus.'), !demo && [btn('Convidar alguém', invite, 'leve'), h('button', { type: 'button', className: 'link', onclick: moveGroup }, 'Trocar de grupo')],
+    !demo && [h('h2', null, 'Convites'), h('p', null, 'Quanto mais gente entra, mais chance de aparecer alguém para você.'), btn('Convidar alguém', invite, 'leve')],
     h('h2', null, 'O que a IA já sabe'), h('p', null, `${Object.keys(S.me.answers).length + Object.keys(S.priv).length} respostas suas e ${signals()} ${signals() === 1 ? 'sinal' : 'sinais'} de curtidas, conversas e encontros. ` + (S.peers ? `Também usa o aprendizado de ${S.peers} celulares.` : 'Por enquanto, aprende só com você.')),
     h('label', { className: 'liga' }, h('input', { type: 'checkbox', checked: S.share, onchange: e => { S.share = e.target.checked; S.merged = 0; save() } }), 'Ajudar a rede a aprender: uma vez por semana, enviar sem identificação só os números do modelo, com ruído. Respostas e escolhas não vão.'),
     h('button', { type: 'button', className: 'link', onclick: () => { S.log = {}; S.dates = []; S.looks = {}; S.focus = []; S.kept = {}; S.nets = S.anchor = null; S.peers = 0; S.dirty = true; AI = null; save(); toast('A IA esqueceu suas escolhas'); perfil() } }, 'Fazer a IA esquecer minhas escolhas'),
-    h('label', { className: 'liga' }, h('input', { type: 'checkbox', checked: S.far, onchange: e => { S.far = e.target.checked; save() } }), 'Mostrar pessoas de qualquer lugar'),
+    h('h2', null, 'Distância'), h('label', null, 'Mostrar pessoas', radius(S.km, k => { S.km = k; if (S.day) S.day.deck.length = S.day.i; save() })),
     !demo && [h('h2', null, 'Cópia de segurança'), h('p', null, 'Não existe “esqueci a senha”: se perder o celular sem ter uma cópia, o perfil não volta.'), btn('Guardar cópia', backup, 'leve'),
       h('details', null, h('summary', null, 'Mensageiros'), h('p', null, 'São os servidores públicos que carregam os bilhetes. Vocês só se encontram se tiverem pelo menos um em comum.'),
         h('textarea', { id: 'relays', rows: 4, value: f, ariaLabel: 'Endereços dos mensageiros, um por linha' }), btn('Salvar mensageiros', () => {
@@ -477,7 +490,7 @@ let F
 const chips = (opts, isOn, toggle, multi) => { const box = h('div', { className: 'chips', role: 'group' }); const draw = () => box.replaceChildren(...opts.map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(!!isOn(v)), onclick: () => { toggle(v); draw() } }, t))); draw(); return box }
 const CORE = C.QUESTIONS.slice(0, 5), LAST = CORE.length + 2
 function form(step) {
-  if (step === 0) F = S.me ? structuredClone({ ...S.me, wants: S.wants, geo: S.geo, pics: S.pics }) : F ?? { name: '', age: '', gender: '', seek: [], range: [25, 45], city: '', pics: [], answers: {}, prompts: {}, wants: {}, geo: null }
+  if (step === 0) F = S.me ? structuredClone({ ...S.me, wants: S.wants, geo: S.geo, pics: S.pics, km: S.km, gps: S.gps }) : F ?? { name: '', age: '', gender: '', seek: [], range: [25, 45], city: '', pics: [], answers: {}, prompts: {}, wants: {}, geo: null, km: 25, gps: false }
   draw(step)
 }
 function draw(step) {
@@ -487,7 +500,8 @@ function draw(step) {
     // Lista fechada: não existe opção abaixo de 18, nem para si nem para quem procura.
     const ages = (v, set, l, from = 18) => { const e = h('select', { ariaLabel: l, onchange: () => set(Number(e.value)) }, !v && h('option', { value: '' }, 'Escolha'), [...Array(100 - from)].map((_, i) => h('option', { value: from + i, selected: from + i === v }, String(from + i)))); return h('label', null, l, e) }
     const span = h('div', { className: 'dois' }), range = () => span.replaceChildren(ages(F.range[0], v => { F.range = [v, Math.max(v, F.range[1])]; range() }, 'De (idade)'), ages(F.range[1], v => F.range[1] = v, 'Até', F.range[0])); F.range = [Math.max(18, F.range[0]), Math.max(18, F.range[1])]; range()
-    const city = h('select', { onchange: e => { const c = CITIES[e.target.value]; if (c) { F.city = c[0]; F.geo = [c[1], c[2]] } } })
+    const city = h('select', { onchange: e => { const c = CITIES[e.target.value]; if (c) { F.city = c[0]; F.geo = C.center(C.geohash(c[1], c[2])); F.gps = false; here.textContent = '' } } })
+    const here = h('p', { className: 'quieto pequeno', role: 'status' }, F.gps ? `Usando sua localização: ${F.city}.` : '')
     const cities = () => city.replaceChildren(h('option', { value: '' }, 'Escolha'), ...CITIES.map((c, i) => h('option', { value: i, selected: c[0] === F.city }, c[0]))); cities()
     const who = h('div'), first = () => who.replaceChildren(...(F.gender === 'm' && F.seek.includes('h') ? [h('h3', null, 'Quando der par com um homem'), chips([[false, 'Eu começo'], [true, 'Pode me escrever primeiro']], v => !!F.open === v, v => F.open = v), h('p', { className: 'quieto pequeno' }, 'Se você começa, ele só consegue escrever depois da sua primeira mensagem. Dá para mudar quando quiser, e vale para os próximos pares.')] : [])); first()
     return wrap(h('h1', null, 'Sobre você'),
@@ -495,9 +509,9 @@ function draw(step) {
       ages(F.age, v => F.age = v, 'Idade'), h('h3', null, 'Você é'), chips(Object.entries(C.GENDERS), v => F.gender === v, v => { F.gender = v; first() }),
       h('h3', null, 'Quer conhecer'), chips(Object.entries(C.GENDERS), v => F.seek.includes(v), v => { F.seek = F.seek.includes(v) ? F.seek.filter(x => x !== v) : [...F.seek, v]; first() }), who,
       span,
-      h('label', null, 'Cidade mais próxima', city), btn('Usar minha localização', () => navigator.geolocation ? navigator.geolocation.getCurrentPosition(g => { // arredonda já na entrada: o ponto exato nunca é guardado
-        const la = Math.round(g.coords.latitude * 10) / 10, lo = Math.round(g.coords.longitude * 10) / 10, [c, dist] = nearest(la, lo); F.geo = [la, lo]; F.city = dist < .5 ? c[0] : `Interior, perto de ${c[0]}`; cities(); toast('Região: ' + F.city) }, () => toast('Localização não liberada. Escolha a cidade na lista.')) : toast('Escolha a cidade na lista.'), 'leve'),
-      foot(() => !F.name.trim() ? 'Escreva como quer ser chamado.' : !F.age ? 'Escolha sua idade.' : F.age < 18 ? 'Este app é só para maiores de 18 anos.' : !Number.isInteger(F.age) || F.age > 110 ? 'Confira a idade.' : !F.gender || !F.seek.length ? 'Diga quem você é e quem quer conhecer.' : !(F.range[0] >= 18 && F.range[1] >= F.range[0]) ? 'Confira a faixa de idade.' : !F.geo ? 'Escolha a cidade.' : ''))
+      h('h3', null, 'Onde você está'), btn('Usar minha localização', async e => { e.target.disabled = true; try { const w = await locate(); F.geo = w.geo; F.city = w.city; F.gps = true; city.value = ''; here.textContent = `Localização usada: ${w.city}. O app guarda só um quadro de uns 5 km, nunca o ponto exato.` } catch { toast('Localização não liberada. Escolha a cidade na lista.') } e.target.disabled = false }, 'leve'), here,
+      h('label', null, 'Ou escolha a cidade', city), h('label', null, 'Mostrar pessoas', radius(F.km, k => F.km = k)),
+      foot(() => !F.name.trim() ? 'Escreva como quer ser chamado.' : !F.age ? 'Escolha sua idade.' : F.age < 18 ? 'Este app é só para maiores de 18 anos.' : !Number.isInteger(F.age) || F.age > 110 ? 'Confira a idade.' : !F.gender || !F.seek.length ? 'Diga quem você é e quem quer conhecer.' : !(F.range[0] >= 18 && F.range[1] >= F.range[0]) ? 'Confira a faixa de idade.' : !F.geo ? 'Use sua localização ou escolha a cidade.' : ''))
   }
   const q = CORE[step - 1]
   if (q) {
@@ -515,45 +529,41 @@ function draw(step) {
       show(); if (bad) toast('Uma ou mais fotos não puderam ser usadas.'); else if (L.length && F.pics.length >= C.MAX_PHOTOS) toast(`O limite é de ${C.MAX_PHOTOS} fotos.`) } }); show()
     return wrap(h('h1', null, 'Nas suas palavras'), h('p', null, 'Complete ao menos uma. É daqui que as conversas começam.'),
       Object.entries(C.PROMPTS).map(([k, t]) => h('label', null, t + '…', h('textarea', { rows: 2, maxLength: 160, value: F.prompts[k] ?? '', oninput: e => F.prompts[k] = e.target.value }))),
-      h('h3', null, 'Fotos'), h('p', null, `Até ${C.MAX_PHOTOS}, e são opcionais. Use só fotos suas. Quem está no grupo vê e pode copiar; se preferir, mande só na conversa.`), prev, file, add,
+      h('h3', null, 'Fotos'), h('p', null, `Até ${C.MAX_PHOTOS}, e são opcionais. Use só fotos suas. Quem está na rede vê e pode copiar; se preferir, mande só na conversa.`), prev, file, add,
       foot(() => Object.values(F.prompts).some(x => x.trim()) ? '' : 'Complete ao menos uma frase.'))
   }
   const ok = h('input', { type: 'checkbox' })
   const b = btn('Publicar perfil', async () => {
     if (!ok.checked) return toast('Marque que você leu e concorda.')
     b.disabled = true; const old = S, first = !S.me
-    S = { ...S, sk: S.sk || C.bytesToHex(C.generateSecretKey()), me: C.cleanProfile({ ...F, photos: F.pics.map(C.photoHash) }), pics: F.pics, wants: F.wants, geo: F.geo, day: null }
+    S = { ...S, sk: S.sk || C.bytesToHex(C.generateSecretKey()), me: C.cleanProfile({ ...F, photos: F.pics.map(C.photoHash) }), pics: F.pics, wants: F.wants, geo: F.geo, km: F.km, gps: F.gps, gpsAt: Date.now(), day: null }
     try { if (!net) { sk = C.hexToBytes(S.sk); pk = C.getPublicKey(sk); net = relayNet(S.relays) } gk = C.groupKey(S.group)
       b.textContent = 'Publicando…'; await publishMe(); toast('Perfil publicado'); S.dirty = true; if (first) { await start(); interview() } else go('hoje') }
     catch { S = old; if (first) { net?.close?.(); net = null } b.disabled = false; b.textContent = 'Publicar perfil'; toast('Não deu para publicar. Confira a internet e tente de novo.') } })
   wrap(h('h1', null, 'Quem vê o quê'),
-    h('h3', null, 'Quem tem o código do grupo'), h('ul', { className: 'cuidados' }, ['Apelido, idade, gênero e quem você quer conhecer', 'Cidade e região aproximada', 'Suas respostas, suas frases e as fotos, se colocou'].map(x => h('li', null, x))),
+    h('h3', null, 'Quem está na rede'), h('ul', { className: 'cuidados' }, ['Apelido, idade, gênero e quem você quer conhecer', 'Cidade e distância aproximada, nunca o ponto exato', 'Suas respostas, suas frases e as fotos, se colocou'].map(x => h('li', null, x))),
     h('h3', null, 'Só você sabe'), h('ul', { className: 'cuidados' }, ['O que você aceita ou não na outra pessoa', 'Suas curtidas e o que achou dos encontros', 'Sua localização exata, que o app não guarda'].map(x => h('li', null, x))),
     h('h3', null, 'Só o par consegue ler'), h('ul', { className: 'cuidados' }, ['Bilhetes e mensagens'].map(x => h('li', null, x))),
     h('p', null, 'Quem você quer conhecer pode revelar sua orientação sexual. Se isso for um risco para você, não publique.'),
-    h('p', null, 'Ninguém confere a identidade das pessoas aqui: a segurança do grupo depende de quem é convidado. Tudo fica cifrado nos servidores, mas alguém do grupo pode passar o código adiante ou copiar o que vê.'),
+    h('p', null, 'Ninguém confere a identidade das pessoas aqui: a segurança depende de quem é convidado. Tudo fica cifrado nos servidores, mas quem está na rede pode copiar o que vê ou convidar outras pessoas.'),
     h('label', { className: 'liga' }, ok, 'Tenho 18 anos ou mais, li e concordo em publicar essas informações'),
     h('div', { className: 'acoes' }, btn('Voltar', () => draw(step - 1), 'leve'), b))
 }
 
-// ---------- Grupo ----------
-const RULE = 'Convide só pessoas adultas que você conhece de verdade. Quem recebe o código vê os perfis e as fotos de todo o grupo.'
+// ---------- Convite ----------
+// Uma rede só. O convite leva o código que abre os perfis; a pessoa não precisa saber que ele existe.
+const RULE = 'Convide pessoas solteiras e adultas que você conhece. Elas entram na mesma rede que você e podem convidar outras.'
 function askGroup(then) {
-  const i = h('input', { autocomplete: 'off', autocapitalize: 'characters', placeholder: 'ABCD-EFGH-JKMN-PQRS' }), use = c => { S.group = c; save(); then() }
-  paint(h('main', null, h('h1', null, 'Entre com um convite'), h('p', null, 'O Correio Elegante funciona em grupos fechados. Cole o convite ou o código que você recebeu.'), h('label', null, 'Convite ou código', i),
-    btn('Entrar no grupo', () => { const c = C.cleanGroup(i.value); c ? use(c) : toast('Confira o código: são 16 letras e números.') }),
-    h('h2', null, 'Não recebeu convite?'), h('p', null, 'Comece um grupo novo e chame gente do seu bairro, do trabalho ou da sua turma.'), btn('Criar um grupo', () => {
-      const ok = h('input', { type: 'checkbox' }), d = sheet(h('h2', null, 'Criar um grupo'), h('p', null, RULE), h('label', { className: 'liga' }, ok, 'Entendi e vou convidar só maiores de 18 anos'), btn('Criar', () => { if (!ok.checked) return toast('Marque que você entendeu.'); d.close(); use(C.newGroup()); toast('Grupo criado') }), btn('Cancelar', () => d.close(), 'leve')) }, 'leve')))
+  const i = h('input', { autocomplete: 'off', placeholder: 'Cole aqui' })
+  paint(h('main', null, h('h1', null, 'Entre com um convite'), h('p', null, 'Todo mundo aqui chegou pelo convite de alguém. Cole o link que você recebeu.'), h('label', null, 'Convite', i),
+    btn('Entrar', () => { const c = C.cleanGroup(i.value); if (!c) return toast('Este convite não está completo. Copie a mensagem inteira e cole de novo.'); S.group = c; save(); then() }),
+    h('h2', null, 'Ainda não tem convite?'), h('p', null, 'Peça a alguém que já usa o Correio Elegante. Enquanto isso, veja a demonstração.'), !S.me && btn('Voltar', welcome, 'leve')))
 }
 async function invite() {
-  const link = location.href.split('#')[0].split('?')[0] + '#convite=' + S.group, text = `Entre no meu grupo do Correio Elegante (só para maiores de 18 anos): ${link}`
-  const d = sheet(h('h2', null, 'Convidar alguém'), h('p', null, RULE), h('p', null, 'Código do grupo:'), h('p', { className: 'codigo' }, S.group), btn('Enviar convite', async () => {
-    try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Convite copiado') } } catch (e) { if (e.name !== 'AbortError') toast('Copie o código acima e envie.') } }), btn('Fechar', () => d.close(), 'leve'))
-}
-function moveGroup() {
-  const d = sheet(h('h2', null, 'Trocar de grupo?'), h('p', null, 'Seu perfil sai deste grupo e vai para o novo. Suas conversas continuam.'), btn('Trocar', async e => { e.target.disabled = true
-    try { await dropPics(); await net.publish(C.blankEvent(sk, gk)) } catch { e.target.disabled = false; return toast('Sem contato com os mensageiros. Tente de novo.') }
-    d.close(); S.group = ''; S.pub = 0; S.day = null; save(); askGroup(async () => { gk = C.groupKey(S.group); await publishMe().catch(() => {}); go('hoje') }) }), btn('Cancelar', () => d.close(), 'leve'))
+  const text = `Entre no Correio Elegante pelo meu convite. É grátis e só para maiores de 18 anos: ${location.href.split('#')[0].split('?')[0]}#convite=${S.group}\n\nNo iPhone: abra no Safari, adicione à Tela de Início, abra pelo ícone e cole esta mensagem.`
+  const d = sheet(h('h2', null, 'Convidar alguém'), h('p', null, RULE), btn('Enviar convite', async () => {
+    try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Convite copiado') } } catch (e) { if (e.name !== 'AbortError') toast('Não deu para compartilhar. Use Copiar convite.') } }),
+    btn('Copiar convite', () => navigator.clipboard.writeText(text).then(() => toast('Convite copiado'), () => toast('Não deu para copiar neste navegador.')), 'leve'), btn('Fechar', () => d.close(), 'leve'))
 }
 // Até a versão 0.4 os perfis ficavam abertos na rede. Quem vem de lá tem o perfil antigo recolhido.
 async function leaveOpenNet() {
@@ -566,16 +576,16 @@ async function leaveOpenNet() {
 function welcome() {
   paint(h('main', { className: 'capa' }, h('div', { className: 'varal' }, [...'abcdefg'].map((_, i) => h('i', { className: COLORS[i % 4] }))),
     h('h1', null, 'Correio Elegante'), h('p', { className: 'grande' }, 'Você manda um bilhete. A pessoa só descobre se também mandar um para você.'),
-    h('p', null, 'Sete pessoas por dia, todas do seu grupo de convidados, sugeridas por uma IA que aprende com você no próprio celular. Sem anúncio, sem plano pago e sem empresa guardando suas conversas.'),
+    h('p', null, 'Sete pessoas por dia, de uma rede em que todos chegam por convite, sugeridas por uma IA que aprende com você no próprio celular. Sem anúncio, sem plano pago e sem empresa guardando suas conversas.'),
     !self.SO_DEMO && btn('Criar meu perfil', () => S.group ? form(0) : askGroup(() => form(0))), btn('Ver demonstração', async e => { e.target.disabled = true; e.target.textContent = 'Preparando…'; demo = true; S = { ...fresh(), sk: C.bytesToHex(C.generateSecretKey()), me: DEMO_ME, wants: DEMO_WANTS, geo: [-22.91, -43.2], group: C.newGroup() }; await start() }, self.SO_DEMO ? '' : 'leve'),
     self.SO_DEMO ? h('p', { className: 'quieto pequeno' }, 'Versão de demonstração: as pessoas são inventadas e nada fica salvo.') : h('button', { type: 'button', className: 'link', onclick: restore }, 'Já tenho uma cópia do meu perfil')))
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && net && S.me) listen() })
+document.addEventListener('visibilitychange', () => { if (!document.hidden && net && S.me) { listen(); follow().catch(() => {}) } })
 if (location.protocol === 'https:' && 'serviceWorker' in navigator && document.querySelector('link[rel=manifest]')) navigator.serviceWorker.register('sw.js').catch(() => {})
 function takeInvite() {
   if (!location.hash.startsWith('#convite=') || self.SO_DEMO) return
   const c = C.cleanGroup(location.hash); history.replaceState(null, '', location.pathname)   // o código não fica no histórico
-  if (c && !S.group) { S.group = c; save(); toast('Convite aceito. Agora crie seu perfil.') } else if (c && c !== S.group) toast('Você já está em outro grupo. Para mudar, use Meu perfil > Trocar de grupo.')
+  if (c && !S.group) { S.group = c; save(); toast('Convite aceito. Agora crie seu perfil.') } else if (c && c !== S.group) toast('Este convite é de outra rede. Você continua na sua.')
 }
 addEventListener('hashchange', () => { if (!demo) takeInvite() })
 S = load(); takeInvite(); S.sk && S.me ? start() : welcome()

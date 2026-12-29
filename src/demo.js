@@ -24,8 +24,10 @@ export const DEMO_WANTS = { busca: { ok: [0, 1], must: false }, filhos: { ok: [0
 
 export async function demoNet(myPk, me, gk) {
   let k = 0
-  const net = memoryNet(), geo = C.geohash(-22.91, -43.2)
+  const net = memoryNet()
+  const spots = [[0, 0], [.05, -.08], [.02, .06], [-.03, -.1], [.09, -.02], [.01, -.04], [.12, -.15], [.06, .02], [.03, -.12]]
   for (const p of PEOPLE) {
+    const [y, x] = spots[k], geo = C.geohash(-22.95 + y, -43.2 + x)
     C.BANK.forEach((q, i) => { p.answers[q.id] = (k * 7 + i * 3 + (k * i) % 5) % q.o.length }); k++
     const sk = C.generateSecretKey(), pk = C.getPublicKey(sk), ck = C.pairKey(sk, myPk)
     await net.publish(C.sign(await C.mine(C.profileTemplate(p, geo, pk, gk), C.POW_BITS), sk))

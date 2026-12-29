@@ -67,9 +67,10 @@ export const BANK = [
 ]
 export const ALL = [...QUESTIONS, ...BANK]
 
-// ---------- Região (geohash de 4 letras: um quadro de ~39 x 20 km) ----------
+// ---------- Localização (geohash de 5 letras: um quadro de uns 5 x 5 km) ----------
+// O ponto exato nunca é guardado nem enviado: só o centro do quadro. É o que permite medir distância sem entregar o endereço.
 const B32 = '0123456789bcdefghjkmnpqrstuvwxyz'
-export function geohash(lat, lon, n = 4) {
+export function geohash(lat, lon, n = 5) {
   let a = [-90, 90], o = [-180, 180], even = true, bit = 0, ch = 0, s = ''
   while (s.length < n) {
     const r = even ? o : a, v = even ? lon : lat, mid = (r[0] + r[1]) / 2
@@ -80,19 +81,22 @@ export function geohash(lat, lon, n = 4) {
   }
   return s
 }
-// 5 x 5 quadros em volta: cerca de 80 km para leste/oeste e 40 km para norte/sul
-export function around(lat, lon) {
-  const out = new Set()
-  for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++)
-    out.add(geohash(Math.max(-89, Math.min(89, lat + y * 180 / 1024)), lon + x * 360 / 1024))
-  return [...out]
+export function center(hash) {
+  let a = [-90, 90], o = [-180, 180], even = true
+  for (const c of hash) for (let b = 4; b >= 0; b--) { const r = even ? o : a; r[(B32.indexOf(c) >> b) & 1 ? 0 : 1] = (r[0] + r[1]) / 2; even = !even }
+  return [(a[0] + a[1]) / 2, (o[0] + o[1]) / 2]
 }
+export function distance([a, b], [c, d]) {
+  const r = Math.PI / 180, h = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2
+  return 12742 * Math.asin(Math.sqrt(h))
+}
+export const RADIUS = [5, 10, 25, 50, 100, 0]            // km; 0 = qualquer distância
 
-// ---------- Grupo por convite ----------
-// O código do grupo gera a chave que cifra perfis e fotos. Quem não tem o código vê só dados embaralhados.
+// ---------- Rede por convite ----------
+// O código da rede vai dentro do convite e gera a chave que cifra perfis e fotos. Quem não foi convidado vê só dados embaralhados.
 const ALFA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'       // sem letras que se confundem
 export const newGroup = () => { let c = ''; while (c.length < 16) { const b = randomBytes(1)[0]; if (b < 248) c += ALFA[b % 31] } return c.match(/.{4}/g).join('-') }
-export function cleanGroup(t) { const c = String(t ?? '').split('convite=').pop().toUpperCase().replace(/[^A-Z0-9]/g, ''); return c.length === 16 && [...c].every(x => ALFA.includes(x)) ? c.match(/.{4}/g).join('-') : '' }
+export function cleanGroup(t) { const c = (/convite=([A-Za-z0-9]{4}(?:-?[A-Za-z0-9]{4}){3})/.exec(t)?.[1] ?? String(t ?? '')).toUpperCase().replace(/[^A-Z0-9]/g, ''); return c.length === 16 && [...c].every(x => ALFA.includes(x)) ? c.match(/.{4}/g).join('-') : '' }
 export const groupKey = code => hmac(sha256, utf8ToBytes(APP + '|grupo'), utf8ToBytes(cleanGroup(code)))
 const tagOf = (gk, s) => bytesToHex(hmac(sha256, gk, utf8ToBytes(s)))
 
@@ -152,7 +156,7 @@ export function readProfile(ev, gk) {
     if (!ev.tags.some(t => t[0] === 'd' && t[1] === tagOf(gk, 'perfil'))) return null
     if (ev.created_at < now() - 30 * DAY || ev.created_at > now() + 600) return null
     const o = JSON.parse(nip44.decrypt(ev.content, gk)), p = cleanProfile(o)
-    return p && { ...p, geo: /^[0-9b-hjkmnp-z]{4}$/.test(o.geo) ? o.geo : '', pk: ev.pubkey, at: ev.created_at }
+    return p && { ...p, geo: /^[0-9b-hjkmnp-z]{5}$/.test(o.geo) ? o.geo : '', pk: ev.pubkey, at: ev.created_at }
   } catch { return null }
 }
 
