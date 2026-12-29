@@ -4,18 +4,16 @@ import { readFileSync as r, writeFileSync as w, mkdirSync, copyFileSync } from '
 mkdirSync('docs', { recursive: true })
 for (const f of ['icone-192.png', 'icone-512.png']) copyFileSync(f, 'docs/' + f)
 const bundle = async f => (await build({ entryPoints: [f], bundle: true, minify: true, format: 'iife', target: 'es2022', charset: 'utf8', write: false })).outputFiles[0].text.replace(/<\/script/g, '<\\/script')
-const js = await bundle('src/app.js'), jsv = await bundle('src/verificador.js')
+const js = await bundle('src/app.js')
 const font = (n, f, wt) => `@font-face{font-family:${n};font-weight:${wt};font-display:swap;src:url(data:font/woff2;base64,${r('node_modules/' + f).toString('base64')}) format("woff2")}`
 const css = font('Caprasimo', '@fontsource/caprasimo/files/caprasimo-latin-400-normal.woff2', '400') + font('Figtree', '@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2', '300 900') + r('src/style.css', 'utf8')
-const { ROBOT } = await import('./src/config.js')
-// connect-src: o app só pode falar com mensageiros (wss) e com o robô de verificação. Nada de rastreadores.
-const csp = "default-src 'none';script-src 'self' 'unsafe-inline';style-src 'unsafe-inline';img-src 'self' data: blob:;font-src data:;connect-src 'self' wss: ws://127.0.0.1:* http://127.0.0.1:*" + (ROBOT.url ? ' ' + new URL(ROBOT.url).origin : '') + ";manifest-src 'self';worker-src 'self';base-uri 'none';form-action 'none'"
+// connect-src: o app só pode falar com mensageiros (wss). Nada de rastreadores.
+const csp = "default-src 'none';script-src 'self' 'unsafe-inline';style-src 'unsafe-inline';img-src 'self' data: blob:;font-src data:;connect-src 'self' wss: ws://127.0.0.1:*;manifest-src 'self';worker-src 'self';base-uri 'none';form-action 'none'"
 const html = (head, code = js, title = 'Correio Elegante') => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#eef2fb"><title>${title}</title>${head}<style>${css}</style></head><body><div id="app"></div><script>${code}</script></body></html>`
 w('correio-elegante.html', html(''))
 // Só a demonstração, para abrir por link em qualquer celular (sem rede e sem cadastro).
 w('demonstracao.html', html('<meta name="claude:search" content="Demonstração em português de um app de encontros gratuito e descentralizado, chamado Correio Elegante. A pessoa vê perfis inventados em cartões coloridos no formato de bandeirinha, manda bilhetes, conversa, convida para sair e conta como foi o encontro. Um protótipo clicável de app de namoro.">', 'self.SO_DEMO=true;' + js).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '').replace(',viewport-fit=cover', ''))
 w('docs/index.html', html('<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-192.png">'))
-w('docs/verificador.html', html('<meta name="robots" content="noindex"><link rel="icon" href="icone-192.png">', jsv, 'Verificador do Correio Elegante'))
 w('docs/.nojekyll', '')
 w('docs/manifest.webmanifest', JSON.stringify({ name: 'Correio Elegante', short_name: 'Correio', lang: 'pt-BR', start_url: './', scope: './', display: 'standalone', background_color: '#eef2fb', theme_color: '#eef2fb', icons: [192, 512].map(s => ({ src: `icone-${s}.png`, sizes: `${s}x${s}`, type: 'image/png', purpose: 'any maskable' })) }))
 w('docs/sw.js', `const V='ce-${Date.now()}',A=['./','manifest.webmanifest','icone-192.png'];

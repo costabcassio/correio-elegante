@@ -2,13 +2,13 @@
 
 App de encontros gratuito, aberto e sem servidor central. Funciona no navegador do celular (Android e iPhone) e pode ser instalado na tela inicial.
 
-> Nome provisório. Versão 0.4.0: protótipo funcional, ainda sem auditoria de segurança. Não divulgue para o público geral antes de resolver a lista "Antes de abrir ao público".
+> Nome provisório. Versão 0.5.0: protótipo funcional, ainda sem auditoria de segurança. Não divulgue para o público geral antes de resolver a lista "Antes de abrir ao público".
 
 ## Como funciona
 
 1. O celular cria uma chave secreta. Ela é a conta; não há e-mail nem telefone.
-2. O perfil é assinado e publicado em mensageiros (*relays*) públicos do protocolo [Nostr](https://github.com/nostr-protocol/nips). Qualquer pessoa pode manter um. Se um cair, os outros seguem.
-3. O celular baixa os perfis da região e escolhe até 7 por dia. O cálculo acontece no aparelho.
+2. O perfil é cifrado com a chave do grupo, assinado e publicado em mensageiros (*relays*) públicos do protocolo [Nostr](https://github.com/nostr-protocol/nips). Qualquer pessoa pode manter um. Se um cair, os outros seguem.
+3. O celular baixa os perfis do grupo e escolhe até 7 por dia. O cálculo acontece no aparelho.
 4. Um "bilhete" é gravado num endereço que só os dois envolvidos conseguem calcular, assinado por uma chave descartável. Quem recebe só o encontra se também mandar um.
 5. Com bilhete dos dois lados, abre a conversa, cifrada de ponta a ponta (NIP-44).
 
@@ -74,49 +74,39 @@ Entre mulher e homem, cada mulher escolhe no perfil: "Eu começo" (padrão) ou "
 
 O convite pode partir de qualquer um e já leva programa, lugar, dia e período, para ninguém ficar com o trabalho de escolher. Quem recebe aceita, pede outro lugar ou recusa. Depois de um não, quem convidou espera 7 dias ou um convite da outra pessoa.
 
-Para todos: foto recebida só abre com um toque, aviso a alguém de confiança e denúncias de segurança no topo da lista do verificador.
+Para todos: foto recebida só abre com um toque, aviso a alguém de confiança.
 
-## Verificação de identidade (obrigatória)
+## Grupos por convite
 
-Feita fora do app, por uma empresa especializada ([Didit](https://didit.me)), com um robô nosso no meio (`robo/worker.js`).
+Não há verificação de identidade: os serviços que fazem isso são pagos. No lugar, o app funciona em grupos fechados.
 
-1. O app pede ao robô uma sessão e abre a página da Didit. A pessoa mostra o documento e o rosto lá.
-2. O robô pergunta à Didit se documento, prova de vida e comparação do rosto foram aprovados, e compara cada foto do perfil com o rosto.
-3. Se tudo passou e a pessoa tem 18 anos ou mais, o robô assina um comprovante com idade, resumo das fotos aprovadas e uma marca do CPF que não pode ser revertida sem o segredo do robô.
-4. O comprovante viaja dentro do perfil, e qualquer celular confere a assinatura. O app pede à Didit que apague a sessão.
+- Quem cria um grupo recebe um código aleatório de 16 letras e números. O convite é um link com esse código.
+- O código gera a chave que cifra perfis e fotos. Sem ele, só se veem dados embaralhados: nem apelido, nem cidade, nem o nome do app.
+- A regra é convidar só pessoas adultas que você conhece. **O app não tem como conferir isso.** Qualquer membro pode repassar o código, e não dá para expulsar alguém: se o código vazar, o caminho é criar outro grupo.
+- A idade só pode ser escolhida a partir de 18 anos, mas é declarada pela pessoa.
 
-Menor de 18: o perfil é retirado. Mesmo documento em duas contas: só a mais recente aparece. O robô não tem banco de dados e não registra dados pessoais. Trocar ou incluir fotos exige nova verificação para elas aparecerem.
-
-**Ligar o robô** (Cloudflare Workers): crie um Worker com o conteúdo de `robo/worker.js`; cadastre os segredos `DIDIT_API_KEY`, `WORKFLOW_ID` e `SEGREDO` (aleatório, 32 caracteres ou mais) e a variável `SITE`; copie o endereço e o que aparece em `/chave` para `src/config.js`; rode `npm run build`. Na Didit, o fluxo precisa ter documento, prova de vida e comparação facial, e a retenção de dados deve ser a menor possível. Use a chave de produção: com a chave de testes, as aprovações são falsas.
-
-**Custo** (tabela da Didit consultada em 28/12/2026): US$ 0,33 por verificação e US$ 0,05 por foto comparada. **Limite:** é preciso confiar no robô e em quem guarda o segredo dele.
-
-`verificador.html` continua disponível para moderação (receber denúncias e retirar selos, com o código em `MODERATORS`) e para quem preferir verificar pessoalmente.
+A versão 0.4 tinha um robô de verificação com documento e rosto. O código continua no histórico do repositório, caso um dia haja como pagar.
 
 ## Onde fica cada informação
 
-| Informação | Onde fica | Quem vê | Por quanto tempo |
+| Informação | Onde fica | Quem consegue ler | Por quanto tempo |
 |---|---|---|---|
-| Apelido, idade, gênero, região, respostas, frases | mensageiros públicos | qualquer pessoa | 30 dias sem uso, depois expira |
-| Fotos do perfil (até 6) | mensageiros públicos | qualquer pessoa; o app só mostra as conferidas | 30 dias sem uso |
+| Perfil e fotos (até 6) | mensageiros públicos, cifrados | quem tem o código do grupo | 30 dias sem uso |
 | Bilhetes e mensagens | mensageiros públicos, cifrados | só o par | 60 dias |
 | Preferências, curtidas, retorno de encontros, IA | só o celular | só a pessoa | até apagar |
-| Chave da conta | só o celular | só a pessoa | até apagar |
-| Documento e rosto | Didit | Didit | até o app pedir a exclusão, logo após o resultado |
-| CPF e nascimento | passam pelo robô, sem gravar | ninguém | segundos |
+| Chave da conta e código do grupo | só o celular | só a pessoa | até apagar |
 
-Expirar ou apagar é um pedido: um mensageiro pode não obedecer, e alguém pode ter copiado antes.
+Expirar ou apagar é um pedido: um mensageiro pode não obedecer, e alguém do grupo pode ter copiado antes.
 
 ## Rodar e publicar
 
     npm install
     npm run build      # gera docs/ e correio-elegante.html
     npm test
-    npm run test:robo  # robô de verificação, com uma Didit simulada
 
 `test/e2e.mjs` simula dois celulares e dois mensageiros locais (requer Chromium do Playwright; aponte `CHROME` para o executável).
 
-Para publicar de graça: copie o conteúdo de `docs/` para a raiz do repositório e, em Settings > Pages, escolha o ramo `main` e a pasta `/ (root)`. Neste repositório, os arquivos do site na raiz (`index.html`, `verificador.html`, `sw.js`, `manifest.webmanifest`) são gerados: edite `src/`, não eles. São arquivos estáticos; qualquer hospedagem serve.
+Para publicar de graça: copie o conteúdo de `docs/` para a raiz do repositório e, em Settings > Pages, escolha o ramo `main` e a pasta `/ (root)`. Neste repositório, os arquivos do site na raiz (`index.html`, `sw.js`, `manifest.webmanifest`) são gerados: edite `src/`, não eles. São arquivos estáticos; qualquer hospedagem serve.
 
 Os mensageiros usados por padrão estão em `src/net.js`. Eles são de terceiros, podem sair do ar ou mudar de regra; confira a lista de vez em quando.
 
@@ -126,30 +116,28 @@ Todos os eventos usam o tipo 30078 (NIP-78) e têm data de expiração (NIP-40).
 
 | Evento | Assinado por | Marcas | Conteúdo |
 |---|---|---|---|
-| Perfil | chave da pessoa, com prova de trabalho de 14 bits (NIP-13) | `d`,`t` = `correio-elegante-v1`; `g` = geohash de 4 letras | JSON aberto |
+| Perfil | chave da pessoa, com prova de trabalho de 14 bits (NIP-13) | `d`,`t` = HMAC(chave do grupo, "perfil") | cifrado com a chave do grupo |
 | Bilhete | chave descartável | `d` = HMAC(chave do par, "bilhete" + autor) | cifrado |
-| Foto | chave da pessoa | `d` = `correio-elegante-v1-foto-N` | imagem JPEG, aberta |
-| Selo ou retirada de selo | verificador ou moderador | `d` = selo + chave da pessoa; `u` = marca do CPF | JSON aberto |
-| Pedido ou denúncia | chave descartável | `p` = verificador | cifrado |
+| Foto | chave da pessoa | `d` = HMAC(chave do grupo, "foto" + número) | cifrado com a chave do grupo |
 | Pesos da rede | chave descartável, com prova de trabalho | `t` = `correio-elegante-v1-modelo-m1` | JSON aberto |
 | Mensagem | chave descartável | `t` = HMAC(chave do par, "conversa") | cifrado |
 
 ## Limites conhecidos
 
-- **O perfil é público.** Gênero e quem a pessoa quer conhecer podem revelar orientação sexual, que é dado sensível na LGPD. O app avisa e pede consentimento.
+- **O grupo inteiro vê o perfil.** Gênero e quem a pessoa quer conhecer podem revelar orientação sexual, que é dado sensível na LGPD. O app avisa e pede consentimento.
 - **Apagar não é garantido.** O pedido é enviado, mas um mensageiro pode ignorar ou alguém pode ter copiado.
 - **O bilhete é discreto, não invisível.** Um app adulterado pode procurar bilhetes para o próprio dono sem ele ter mandado nenhum.
 - **Mensageiros veem o endereço IP** e os horários de uso, embora não leiam o conteúdo.
 - **Sem sigilo futuro:** quem obtiver a chave secreta lê também as mensagens antigas ainda guardadas. A chave fica no armazenamento do navegador, sem senha.
-- **A verificação depende de um serviço central** (a Didit e o robô). É a única parte que não é descentralizada. Um app adulterado pode ignorar a regra do selo para si, mas não consegue aparecer nas versões normais.
+- **Ninguém confere identidade nem idade**, e não há moderação: existe só o bloqueio. A segurança depende de quem é convidado.
 - **Sem notificação com o app fechado.** É preciso abrir para receber.
 - Mensageiros públicos podem mudar regras, recusar eventos ou descartar dados.
 
 ## Antes de abrir ao público
 
 1. Testar com pessoas de confiança nos mensageiros reais e manter ao menos 2 próprios.
-2. Ligar o robô de verificação, definir quem modera as denúncias e testar com CNH e carteira de identidade reais.
-3. Confirmar com advogado se a verificação atende ao ECA Digital (Lei 15.211/2025) e às normas da ANPD.
+2. **Não abrir a desconhecidos sem uma verificação de idade confiável.** O ECA Digital (Lei 15.211/2025) não aceita só a idade declarada em serviços para adultos. Confirme com advogado o que vale para grupos fechados.
+3. Definir quem recebe denúncias.
 4. Revisão jurídica (LGPD, Marco Civil) e canal de contato para denúncias.
 5. Auditoria independente da criptografia.
 6. Notificações e pacote Android (F-Droid).
