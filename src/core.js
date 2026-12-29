@@ -90,14 +90,19 @@ export function distance([a, b], [c, d]) {
   const r = Math.PI / 180, h = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2
   return 12742 * Math.asin(Math.sqrt(h))
 }
+// Quadros de 4 letras (~39 x 20 km) que cobrem o raio: o pedido aos mensageiros já vai só com a região certa.
+export function cells(geo, km) {
+  const out = new Set(), y = Math.ceil(km / 19) + 1, x = Math.ceil(km / (39 * Math.max(.2, Math.cos(geo[0] * Math.PI / 180)))) + 1
+  for (let i = -y; i <= y; i++) for (let j = -x; j <= x; j++) out.add(geohash(Math.max(-89, Math.min(89, geo[0] + i * 180 / 1024)), geo[1] + j * 360 / 1024, 4))
+  return [...out].filter(c => distance(geo, center(c)) <= km + 25)
+}
 export const RADIUS = [5, 10, 25, 50, 100, 0]            // km; 0 = qualquer distância
 
-// ---------- Rede por convite ----------
-// O código da rede vai dentro do convite e gera a chave que cifra perfis e fotos. Quem não foi convidado vê só dados embaralhados.
-const ALFA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'       // sem letras que se confundem
-export const newGroup = () => { let c = ''; while (c.length < 16) { const b = randomBytes(1)[0]; if (b < 248) c += ALFA[b % 31] } return c.match(/.{4}/g).join('-') }
-export function cleanGroup(t) { const c = (/convite=([A-Za-z0-9]{4}(?:-?[A-Za-z0-9]{4}){3})/.exec(t)?.[1] ?? String(t ?? '')).toUpperCase().replace(/[^A-Z0-9]/g, ''); return c.length === 16 && [...c].every(x => ALFA.includes(x)) ? c.match(/.{4}/g).join('-') : '' }
-export const groupKey = code => hmac(sha256, utf8ToBytes(APP + '|grupo'), utf8ToBytes(cleanGroup(code)))
+// ---------- Rede ----------
+// Uma rede só, aberta. O nome dela gera os endereços e a cifra dos perfis. Como está no código, a cifra NÃO é segredo:
+// serve só para os perfis não ficarem legíveis para quem vasculha os mensageiros sem procurar pelo app.
+export const NET = 'correio-elegante-aberto-1'
+export const groupKey = name => hmac(sha256, utf8ToBytes(APP + '|grupo'), utf8ToBytes(name))
 const tagOf = (gk, s) => bytesToHex(hmac(sha256, gk, utf8ToBytes(s)))
 
 // ---------- Perfil ----------
@@ -131,7 +136,7 @@ export const readPhoto = (ev, gk) => { try { if (!ev.content || !verifyEvent(ev)
 
 export function profileTemplate(profile, geo, pubkey, gk) {
   const t = now(), tag = tagOf(gk, 'perfil')
-  return { pubkey, kind: KIND, created_at: t, content: nip44.encrypt(JSON.stringify({ ...cleanProfile(profile), geo }), gk), tags: [['d', tag], ['t', tag], ['expiration', String(t + 30 * DAY)]] }
+  return { pubkey, kind: KIND, created_at: t, content: nip44.encrypt(JSON.stringify({ ...cleanProfile(profile), geo }), gk), tags: [['d', tag], ['t', tag], ['g', tagOf(gk, 'g|' + geo.slice(0, 4))], ['expiration', String(t + 30 * DAY)]] }
 }
 // Prova de trabalho em fatias, para não travar a tela do celular.
 export async function mine(tpl, bits, onTick) {
@@ -147,9 +152,9 @@ export async function mine(tpl, bits, onTick) {
 export const sign = (tpl, sk) => finalizeEvent(tpl, sk)
 
 // Perfil recolhido (pausado, apagado ou de quem saiu do grupo): vale mais do que uma cópia antiga em outro mensageiro.
-export const blankEvent = (sk, gk) => finalizeEvent({ kind: KIND, created_at: now(), content: '', tags: [['d', tagOf(gk, 'perfil')], ['t', tagOf(gk, 'perfil')]] }, sk)
+export const blankEvent = (sk, gk, geo) => finalizeEvent({ kind: KIND, created_at: now(), content: '', tags: [['d', tagOf(gk, 'perfil')], ['t', tagOf(gk, 'perfil')], ['g', tagOf(gk, 'g|' + geohash(...geo, 4))]] }, sk)
 export const isBlank = (ev, gk) => ev.kind === KIND && ev.content === '' && ev.tags.some(t => t[0] === 'd' && t[1] === tagOf(gk, 'perfil')) && verifyEvent(ev)
-export const profileFilter = gk => ({ kinds: [KIND], '#t': [tagOf(gk, 'perfil')], limit: 500 })
+export const profileFilter = (gk, geo, km) => ({ kinds: [KIND], '#t': [tagOf(gk, 'perfil')], ...(km ? { '#g': cells(geo, km).map(c => tagOf(gk, 'g|' + c)) } : {}), limit: 500 })
 export function readProfile(ev, gk) {
   try {
     if (ev.kind !== KIND || !verifyEvent(ev) || getPow(ev.id) < POW_BITS || ev.content.length > 20000) return null
