@@ -22,15 +22,13 @@ export const DEMO_ME = { name: 'Você', age: 35, gender: 'h', seek: ['m', 'h', '
   answers: { busca: 0, relacao: 0, filhos: 0, cigarro: 0, bebida: 1, ritmo: 1, conflito: 0, tempo: 1, dinheiro: 1, bichos: 0 }, prompts: { domingo: 'café demorado e praia no fim da tarde.' } }
 export const DEMO_WANTS = { busca: { ok: [0, 1], must: false }, filhos: { ok: [0, 2, 4], must: false }, cigarro: { ok: [0, 1], must: true }, conflito: { ok: [0, 1], must: false }, bichos: { ok: [0], must: false } }
 
-export async function demoNet(myPk, me) {
-  const vsk = C.generateSecretKey(); let k = 0
+export async function demoNet(myPk, me, gk) {
+  let k = 0
   const net = memoryNet(), geo = C.geohash(-22.91, -43.2)
-  await net.publish(C.sealEvent(vsk, { pk: myPk, age: me.age, mark: 'x' }))
   for (const p of PEOPLE) {
     C.BANK.forEach((q, i) => { p.answers[q.id] = (k * 7 + i * 3 + (k * i) % 5) % q.o.length }); k++
     const sk = C.generateSecretKey(), pk = C.getPublicKey(sk), ck = C.pairKey(sk, myPk)
-    await net.publish(C.sign(await C.mine(C.profileTemplate(p, geo, pk), C.POW_BITS), sk))
-    await net.publish(C.sealEvent(vsk, { pk, age: p.age, mark: 'x' + k }))
+    await net.publish(C.sign(await C.mine(C.profileTemplate(p, geo, pk, gk), C.POW_BITS), sk))
     if (!p.likes) continue
     await net.publish(C.likeEvent(sk, myPk))
     // entre mulher e homem, ela escreve primeiro
@@ -50,5 +48,5 @@ export async function demoNet(myPk, me) {
       setTimeout(() => net.publish(C.chatEvent(sk, myPk, { k: 'texto', x })), 1300)
     })
   }
-  return { net, verifier: C.getPublicKey(vsk) }
+  return net
 }

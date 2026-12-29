@@ -5,7 +5,6 @@ import { CITIES, nearest } from './cities.js'
 import * as M from './model.js'
 import * as G from './gap.js'
 import { h, $, paint, toast, sheet, btn } from './ui.js'
-import { VERIFIERS, ROBOT, MODERATORS } from './config.js'
 
 const COLORS = ['azul', 'rosa', 'verde', 'amarelo']
 const color = pk => COLORS[parseInt(pk.slice(0, 6), 16) % 4]
@@ -13,8 +12,8 @@ const color = pk => COLORS[parseInt(pk.slice(0, 6), 16) % 4]
 // ---------- Estado, guardado só neste aparelho ----------
 const KEY = 'correio-elegante'
 const fresh = () => ({ sk: '', me: null, wants: {}, geo: null, far: false, day: null, seen: {}, likes: {}, talks: {}, ended: {}, pub: 0, relays: RELAYS,
-  log: {}, priv: {}, skip: {}, nets: null, anchor: null, peers: 0, dirty: true, share: false, shared: 0, merged: 0, verifiers: VERIFIERS, seal: null,
-  dates: [], looks: {}, denied: {}, kept: {}, focus: [], block: {}, due: {}, met: {}, pics: [], picPub: null, check: null, paused: null, unpaused: 0, hidden: false, since: 0 })
+  log: {}, priv: {}, skip: {}, nets: null, anchor: null, peers: 0, dirty: true, share: false, shared: 0, merged: 0, group: '',
+  dates: [], looks: {}, denied: {}, kept: {}, focus: [], block: {}, due: {}, met: {}, pics: [], picPub: null, paused: null, unpaused: 0, hidden: false, since: 0 })
 let S = fresh(), demo = false, net = null, sk = null, pk = '', tab = 'hoje', open = null, stop = [], timer
 const load = () => { try { const s = { ...fresh(), ...JSON.parse(localStorage.getItem(KEY)) }; if (s.me) s.me = C.cleanProfile(s.me); return s } catch { return fresh() } }
 const save = () => { if (!demo) try { localStorage.setItem(KEY, JSON.stringify(S)) } catch { toast('Sem espaço para guardar tudo neste aparelho.') } }
@@ -57,59 +56,44 @@ async function together() {
   if (S.share && log.length >= 20) { await net.publish(await C.modelEvent(M.pack(m.local))); S.shared = Date.now(); save() }
 }
 
-// ---------- Selo de identidade ----------
-const robot = () => S.robot ?? ROBOT, judges = () => [...new Set([...S.verifiers, ...MODERATORS])]
-async function sealsOf(pks, marks = []) {
-  const out = [], V = judges(); if (!V.length) return out
-  for (let i = 0; i < marks.length; i += 50) for (const ev of await net.query({ kinds: [C.KIND], authors: V, '#u': marks.slice(i, i + 50) })) { const s = C.readSeal(ev, V); if (s?.revoked) out.push(s) }
-  for (let i = 0; i < pks.length; i += 50) for (const ev of await net.query({ kinds: [C.KIND], authors: V, '#d': pks.slice(i, i + 50).map(p => C.SEAL + p) })) { const s = C.readSeal(ev, V); if (s) out.push(s) }
-  return out
-}
-const sealed = async list => { const proofs = list.map(p => C.readProof(p, robot().key)?.mark).filter(Boolean), s = await sealsOf(list.map(p => p.pk), proofs); return C.oneEach(list.map(p => C.withSeal(p, s, robot().key)).filter(Boolean)) }
-async function checkMe() { const me = { ...S.me, pk }, m = C.readProof(me, robot().key)?.mark, s = await sealsOf([pk], m ? [m] : []), r = C.withSeal(me, s, robot().key); S.seal = r ? { photo: r.photos.length === S.me.photos.length, by: r.by, revoked: false } : { none: true, revoked: s.some(x => x.revoked) }; save(); return !!r }
-
 // ---------- Fotos ----------
 const album = new Map()                                   // só na memória: as fotos dos outros não ficam guardadas neste celular
 async function loadPics(p) {
   const want = p.photos.filter(x => !album.has(x))
-  if (want.length) for (const ev of await net.query(C.photoFilter(p.pk))) { const d = C.readPhoto(ev), k = d && C.photoHash(d); if (want.includes(k)) album.set(k, d) }
+  if (want.length) for (const ev of await net.query(C.photoFilter(p.pk, gk))) { const d = C.readPhoto(ev, gk), k = d && C.photoHash(d); if (want.includes(k)) album.set(k, d) }
   return p.photos.map(x => album.get(x)).filter(Boolean)
 }
 async function publishPics() {
   const key = S.me.photos.join(), used = S.picPub?.n ?? 0; if (S.picPub?.key === key && Date.now() - S.picPub.at < 7 * 864e5) return
   if (S.picPub) await new Promise(r => setTimeout(r, 1100))
-  for (let i = 0; i < Math.max(used, S.pics.length); i++) await net.publish(S.pics[i] ? C.photoEvent(sk, i, S.pics[i]) : C.sign({ kind: C.KIND, created_at: Math.floor(Date.now() / 1000), content: '', tags: [['d', C.photoTag(i)]] }, sk))
+  for (let i = 0; i < Math.max(used, S.pics.length); i++) await net.publish(C.photoEvent(sk, i, S.pics[i] ?? '', gk))
   S.picPub = { key, n: S.pics.length, at: Date.now() }; save()
 }
-async function dropPics() { const n = S.picPub?.n ?? 0; for (let i = 0; i < n; i++) await net.publish(C.sign({ kind: C.KIND, created_at: Math.floor(Date.now() / 1000), content: '', tags: [['d', C.photoTag(i)]] }, sk)); S.picPub = null; save() }
+async function dropPics() { const n = S.picPub?.n ?? 0; for (let i = 0; i < n; i++) await net.publish(C.photoEvent(sk, i, '', gk)); S.picPub = null; save() }
 function gallery(p, mine) {
   const box = h('div', { className: 'galeria', tabIndex: 0, ariaLabel: `Fotos de ${p.name}` }), put = L => { box.replaceChildren(...L.map((d, i) => h('figure', null, h('img', { src: d, alt: `Foto ${i + 1} de ${L.length} de ${p.name}` }), L.length > 1 && h('figcaption', null, `${i + 1} de ${L.length}`)))); box.hidden = !L.length }
   put(mine ? S.pics : p.photos.map(x => album.get(x)).filter(Boolean)); if (!mine) loadPics(p).then(put, () => {})
   return box
 }
 
-// Quem perde o selo durante uma conversa fica marcado para a outra pessoa.
-async function watchSeals() {
-  if (S.seal && !S.seal.none && !(await checkMe()) && S.seal.revoked && tab === 'hoje' && !open) hoje()
-  const t = Object.keys(S.talks); if (!t.length) return
-  for (const s of await sealsOf(t, t.map(p => S.talks[p].who.mark).filter(Boolean)).then(L => L.map(s => ({ ...s, pk: t.find(p => p === s.pk || S.talks[p].who.mark === s.mark) })))) if (s.revoked && S.talks[s.pk] && !S.talks[s.pk].bad) { S.talks[s.pk].bad = true; save(); if (open === s.pk) drawMsgs(s.pk); else toast(`O verificador retirou o selo de ${S.talks[s.pk].who.name}.`) }
-}
+let gk = null                                            // chave do grupo
 async function start() {
+  if (!demo && !S.group) { await leaveOpenNet(); return askGroup(start) }
+  gk = C.groupKey(S.group)
   sk = C.hexToBytes(S.sk); pk = C.getPublicKey(sk)
   AI = null
-  if (demo) { const d = await demoNet(pk, S.me); net = d.net; S.verifiers = [d.verifier] } else net = relayNet(S.relays)
+  if (demo) { net = await demoNet(pk, S.me, gk) } else net = relayNet(S.relays)
   if (!demo && !S.pics.length && S.me.photos.length) loadPics({ ...S.me, pk }).then(L => { if (L.length === S.me.photos.length) { S.pics = L; save() } }, () => {})
-  listen(); clearInterval(timer); timer = setInterval(() => { if (!document.hidden) { listen(); watchSeals().catch(() => {}) } }, 60000)
-  if (S.check) outcome().catch(() => {})
+  listen(); clearInterval(timer); timer = setInterval(() => { if (!document.hidden) listen() }, 60000)
   if (!demo && Date.now() - S.pub > 7 * 864e5) publishMe().catch(() => {})
-  watchSeals().catch(() => {}); together().catch(() => {}); if (S.paused && !S.hidden) hide().catch(() => {})
+  together().catch(() => {}); if (S.paused && !S.hidden) hide().catch(() => {})
   go('hoje')
 }
 async function publishMe(onTick) {
   if (S.paused) return
   await publishPics()
   const geo = C.geohash(S.geo[0], S.geo[1])
-  await net.publish(C.sign(await C.mine(C.profileTemplate(S.me, geo, pk), C.POW_BITS, onTick), sk))
+  await net.publish(C.sign(await C.mine(C.profileTemplate(S.me, geo, pk, gk), C.POW_BITS, onTick), sk))
   S.pub = Date.now(); save()
 }
 
@@ -199,15 +183,15 @@ function wemet(p) {
 // Pedir ajuda não depende de o outro confirmar nada, e ele não é avisado.
 function danger(w) {
   const d = sheet(h('h2', null, 'Sua segurança vem primeiro'), h('p', null, `${w.name} não é avisado de nada do que você fizer aqui.`), h('a', { className: 'btn', href: 'tel:190' }, 'Ligar para 190, emergência'), h('a', { className: 'btn leve', href: 'tel:180' }, 'Ligar para 180, Central de Atendimento à Mulher'),
-    btn(w.by && w.by !== 'robo' || MODERATORS[0] ? 'Bloquear e denunciar' : 'Bloquear', () => { d.close(); block(w, true) }, 'leve'), btn('Fechar', () => d.close(), 'leve'))
+    btn('Bloquear', () => { d.close(); block(w, true) }, 'leve'), btn('Fechar', () => d.close(), 'leve'))
 }
 async function tell(p, when = '') {
-  const w = S.talks[p].who, text = `Vou encontrar ${w.name}, ${w.age}, que conheci no Correio Elegante${when ? `, ${when}` : ''}. A identidade foi conferida; o código do perfil é ${p.slice(0, 12)}. Se eu não der notícia até a hora combinada, me ligue.`
+  const w = S.talks[p].who, text = `Vou encontrar ${w.name}, ${w.age}, que conheci no Correio Elegante${when ? `, ${when}` : ''}. O código do perfil é ${p.slice(0, 12)}. Se eu não der notícia até a hora combinada, me ligue.`
   try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Texto copiado. Cole na conversa com quem você confia.') } } catch (e) { if (e.name !== 'AbortError') sheet(h('h2', null, 'Copie e mande a alguém'), h('p', null, text)) }
 }
 
 // ---------- Encontramos alguém ----------
-async function hide() { await dropPics(); await new Promise(r => setTimeout(r, 1100)); await net.publish(C.blankEvent(sk, C.geohash(S.geo[0], S.geo[1]))); S.hidden = true; save() }
+async function hide() { await dropPics(); await new Promise(r => setTimeout(r, 1100)); await net.publish(C.blankEvent(sk, gk)); S.hidden = true; save() }
 function pause(p) { S.paused = { pk: p, name: S.talks[p].who.name, at: Date.now() }; S.hidden = false; S.day = null; save(); toast('Perfis pausados. Que seja bom!'); hide().catch(() => toast('O perfil será recolhido quando houver internet.')) }
 async function resume() { S.paused = null; S.unpaused = Date.now(); save(); await new Promise(r => setTimeout(r, 1100)); try { await publishMe(); toast('Seu perfil voltou') } catch { S.pub = 0; save(); toast('O perfil volta quando houver internet.') } if (tab === 'hoje' && !open) hoje() }
 function found(p) {
@@ -247,17 +231,15 @@ async function hoje() {
   if (owe) return page(h('h1', null, `Como foi com ${S.due[owe].who.name}?`), h('p', null, 'Vocês dois confirmaram o encontro. Conte como foi para receber novas sugestões. Leva um minuto, e a outra pessoa não vê suas respostas.'), btn('Contar como foi', () => feedback(owe)), btn('Me senti em risco', () => danger({ ...S.due[owe].who, pk: owe }), 'leve'))
   if (S.day?.date !== today()) S.day = { date: today(), deck: [], i: 0 }
   const D = S.day, wait = t => page(h('h1', null, 'Hoje'), h('p', { className: 'quieto', role: 'status' }, t)), my = ++turn, here = () => my === turn && tab === 'hoje' && !open
-  if (!S.seal || S.seal.none) { wait('Conferindo sua verificação…'); let ok = false; try { ok = await checkMe() } catch { toast('Sem contato com os mensageiros. Confira a internet.') } if (!here()) return; if (!ok) return needSeal() }
   if (D.i >= D.deck.length && D.deck.length < C.PER_DAY) {
     wait('Lendo os perfis da sua região…')
     try {
-      const f = { kinds: [C.KIND], '#t': [C.APP], limit: 500 }
-      if (!S.far) f['#g'] = C.around(...S.geo)
+      const near = new Set(C.around(...S.geo))
       const newest = new Map()
       const gone = new Map()
-      for (const ev of await net.query(f)) { const p = C.readProfile(ev); if (p && !(newest.get(p.pk)?.at >= p.at)) newest.set(p.pk, p); else if (!p && C.isBlank(ev)) gone.set(ev.pubkey, Math.max(ev.created_at, gone.get(ev.pubkey) ?? 0)) }
+      for (const ev of await net.query(C.profileFilter(gk))) { const p = C.readProfile(ev, gk); if (p && !(newest.get(p.pk)?.at >= p.at)) newest.set(p.pk, p); else if (!p && C.isBlank(ev, gk)) gone.set(ev.pubkey, Math.max(ev.created_at, gone.get(ev.pubkey) ?? 0)) }
       newest.delete(pk); for (const [k, at] of gone) if (newest.get(k)?.at <= at) newest.delete(k)
-      people = await sealed([...newest.values()])
+      people = [...newest.values()].filter(p => S.far || near.has(p.geo))
       const skip = new Set([...Object.keys(S.seen), ...Object.keys(S.likes), ...Object.keys(S.talks), ...Object.keys(S.ended), ...D.deck.map(p => p.pk)])
       if (S.dirty) { if (here()) wait('Aprendendo com as suas escolhas…'); await study() }
       D.deck.push(...M.rank(brain(), meAI(), S.wants, C.eligible(S.me, S.wants, people, skip, today()), C.PER_DAY - D.deck.length)); save()
@@ -270,66 +252,13 @@ async function hoje() {
     left > 0 && S.asked !== today() && h('div', { className: 'dica' }, h('p', null, 'A Casamenteira tem perguntas novas para você.'), btn('Responder', interview, 'leve'))]
   if (!p) return page(h('h1', null, 'Hoje'), D.deck.length >= C.PER_DAY
     ? h('p', null, `Você já viu as ${C.PER_DAY} pessoas de hoje. Amanhã tem mais. Que tal usar o tempo em quem já respondeu?`)
-    : h('p', null, D.deck.length ? 'Por enquanto não há mais ninguém que combine com seus filtros.' : 'Ainda não há ninguém verificado por perto que combine com seus filtros. Chamar gente da sua cidade é o que mais ajuda.'),
+    : h('p', null, D.deck.length ? 'Por enquanto não há mais ninguém que combine com seus filtros.' : 'Ainda não há ninguém no seu grupo, por perto, que combine com seus filtros. Convide mais gente em Meu perfil.'),
     extra, Object.keys(S.talks).length ? btn('Ver conversas', () => go('conversas')) : null,
     D.deck.length < C.PER_DAY && btn('Procurar de novo', hoje, 'leve'),
     D.deck.length < C.PER_DAY && !S.far && btn('Procurar em qualquer lugar', () => { S.far = true; save(); hoje() }, 'leve'))
   page(D.i === 0 && extra, h('div', { className: 'topo' }, h('h1', null, 'Hoje'), h('span', null, `${D.i + 1} de ${D.deck.length}`)), card(p),
     h('div', { className: 'acoes' }, btn('Agora não', () => next(p), 'leve'), btn('Mandar bilhete', e => like(p, e.target))),
     h('p', { className: 'quieto pequeno' }, `${p.name} só descobre se também mandar um para você.`))
-}
-
-// ---------- Verificação ----------
-function needSeal() {
-  page(h('h1', null, 'Falta provar que você é você'), h('p', null, S.seal?.revoked ? 'Seu selo foi retirado pelo verificador. Fale com ele para saber o motivo.' : 'Aqui só aparece quem teve o rosto conferido com um documento oficial. Isso vale para você e para todas as pessoas que você vai ver.'),
-    !S.seal?.revoked && btn('Verificar minha identidade', verify), btn('Já recebi o selo', () => { S.seal = null; hoje() }, 'leve'), btn('Conversar com a Casamenteira enquanto isso', interview, 'leve'))
-}
-const ask = (path, body) => fetch(robot().url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => { if (!r.ok) throw new Error(r.status); return r.json() })
-function verify() {
-  if (!robot().url) return byHand()
-  if (S.check) return outside()
-  const ok = h('input', { type: 'checkbox' })
-  const d = sheet(h('h2', null, 'Verificar identidade'), h('p', null, 'A conferência é feita fora do app, na página da Didit, uma empresa especializada. Separe sua CNH ou carteira de identidade e deixe o rosto bem iluminado.'),
-    h('ul', { className: 'cuidados' }, ['A Didit recebe a foto do documento, seu rosto e as fotos do perfil, para comparar.', 'O Correio Elegante recebe só o resultado. No perfil ficam a idade, as fotos aprovadas e um código que impede contas repetidas.', 'Assim que o resultado chega, o app pede para a Didit apagar seus dados.'].map(x => h('li', null, x))),
-    h('label', { className: 'liga' }, ok, 'Li e autorizo o uso do meu documento e do meu rosto só para esta conferência'),
-    btn('Continuar', async e => { if (!ok.checked) return toast('Marque a autorização para continuar.')
-      e.target.disabled = true; try { const r = await ask('/iniciar', { pk }); if (!/^https:\/\/|^http:\/\/127/.test(r.url)) throw 0; S.check = { ...r, at: Date.now() }; save(); d.close(); outside() } catch { e.target.disabled = false; toast('Não deu para começar agora. Tente de novo mais tarde.') } }),
-    h('button', { type: 'button', className: 'link', onclick: () => { d.close(); byHand() } }, 'Tenho o código de um verificador'), btn('Cancelar', () => d.close(), 'leve'))
-}
-function outside() {
-  const st = h('p', { role: 'status' }, 'Aguardando a conferência…')
-  const d = sheet(h('h2', null, 'Falta a conferência'), h('p', null, 'Toque em abrir, siga os passos e volte para cá. Esta tela se atualiza sozinha.'), h('a', { className: 'btn', href: S.check.url, target: '_blank', rel: 'noopener' }, 'Abrir a verificação'), st,
-    btn('Fechar', () => d.close(), 'leve'), h('button', { type: 'button', className: 'link', onclick: () => { S.check = null; save(); d.close(); verify() } }, 'Recomeçar'))
-  const loop = async () => { if (!d.isConnected || !S.check) return; const m = document.hidden ? '' : await outcome().catch(() => 'Sem contato com a verificação. Tentando de novo…'); if (!S.check) return d.close(); if (m) st.textContent = m; setTimeout(loop, 5000) }
-  loop()
-}
-// Pergunta ao robô. Devolve um texto enquanto falta algo; quando termina, S.check fica vazio.
-async function outcome() {
-  const id = S.check.id, end = t => { S.check = null; save(); toast(t) }; let r = await ask('/resultado', { id })
-  if (r.status === 'Approved') r = await ask('/resultado', { id, photos: S.pics })
-  if (r.status === 'Menor') { await ask('/apagar', { id }).catch(() => {}); await hide().catch(() => {}); try { localStorage.removeItem(KEY) } catch {} paint(h('main', null, h('h1', null, 'Só para maiores de 18 anos'), h('p', null, 'O documento mostra que você ainda não tem 18 anos. O perfil foi retirado.'))); S.check = null; clearInterval(timer); return }
-  if (r.status === 'Declined') { ask('/apagar', { id }).catch(() => {}); return end('A verificação não foi aprovada. Confira a luz e o documento e tente de novo.') }
-  if (['Expired', 'Abandoned', 'Kyc Expired'].includes(r.status)) return end('A verificação expirou. Comece de novo.')
-  if (r.status === 'In Review') return 'Em análise. Pode fechar e voltar mais tarde.'
-  if (r.status !== 'Approved') return 'Aguardando a conferência…'
-  const a = C.readProof({ pk, proof: r.proof }, robot().key); if (!a) return end('O comprovante recebido não é válido.')
-  S.me.proof = r.proof; S.me.age = a.age; S.check = null; S.pub = 0; save(); ask('/apagar', { id }).catch(() => {})
-  await publishMe().catch(() => {}); await checkMe(); const no = S.me.photos.length - a.photos.length
-  toast(no ? `Identidade verificada. ${no} ${no === 1 ? 'foto não foi aprovada' : 'fotos não foram aprovadas'}.` : 'Identidade verificada'); go('hoje')
-}
-function byHand() {
-  const inp = h('textarea', { rows: 3, value: S.verifiers[0] ?? '', autocomplete: 'off', placeholder: '64 letras e números' })
-  const d = sheet(h('h2', null, 'Verificar identidade'), !robot().url && h('p', null, 'A verificação automática ainda não foi ligada neste site. Por enquanto, só com o código de um verificador.'), h('ol', { className: 'cuidados' }, ['Combine com um verificador, ao vivo ou por vídeo.', 'Separe um documento oficial com foto: CNH ou carteira de identidade.', 'Mostre o documento e o seu rosto, e diga o número que vai aparecer aqui.'].map(x => h('li', null, x))),
-    h('p', null, 'O documento não é enviado nem fotografado. O selo publica só que você é maior de idade, sua idade e que a foto é sua.'),
-    h('label', null, 'Código do verificador', inp, h('small', null, 'Use só o código recebido diretamente de quem você confia: o app passa a acreditar em todos os selos dele.')),
-    btn('Pedir verificação', async e => {
-      const v = inp.value.trim().toLowerCase(); if (!/^[0-9a-f]{64}$/.test(v)) return toast('Confira o código do verificador.')
-      const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0'); e.target.disabled = true
-      try { await net.publish(C.toVerifier(sk, v, { type: 'pedido', code })); S.verifiers = [...new Set([v, ...S.verifiers])]; S.seal = null; save(); d.close(); waiting(code) } catch { e.target.disabled = false; toast('O pedido não saiu. Confira a internet e tente de novo.') } }), btn('Cancelar', () => d.close(), 'leve'))
-}
-function waiting(code) {
-  const d = sheet(h('h2', null, 'Diga este número ao verificador'), h('p', { className: 'num' }, code), h('p', null, 'Vale por 2 horas. Esta tela fecha sozinha quando o selo chegar.'), btn('Fechar', () => d.close(), 'leve'))
-  const t = setInterval(async () => { if (!d.isConnected) return clearInterval(t); try { if (await checkMe()) { clearInterval(t); d.close(); toast('Identidade verificada'); go('hoje') } } catch {} }, 4000)
 }
 
 // ---------- Entrevista ----------
@@ -402,7 +331,7 @@ function card(p, mine) {
   const other = C.ALL.map(q => q.id).filter(id => p.answers[id] !== undefined && !c.met.includes(id) && !c.unmet.includes(id))
   return h('article', { className: 'bilhete ' + color(p.pk) },
     p.photos?.length ? gallery(p, mine) : null,
-    h('h2', null, `${p.name}, ${p.age}`), h('p', { className: 'onde' }, p.city + (!mine || S.seal && !S.seal.none ? '. Identidade verificada' : '. Ainda não verificado')),
+    h('h2', null, `${p.name}, ${p.age}`), h('p', { className: 'onde' }, p.city),
     p.open && (mine || S.me.gender === 'h') && h('p', null, 'Quando der par, pode escrever primeiro.'),
     Object.entries(p.prompts).map(([k, t]) => h('blockquote', null, h('span', null, C.PROMPTS[k] + ' '), t)),
     h('div', { className: 'papel' },
@@ -414,11 +343,9 @@ function card(p, mine) {
       !mine && h('button', { type: 'button', className: 'link', onclick: () => block(p) }, `Bloquear ${p.name}`)))
 }
 function block(p, safety) {
-  const why = h('textarea', { rows: 2, maxLength: 1000, placeholder: 'O que aconteceu? (opcional)', ariaLabel: 'Motivo da denúncia' }), to = p.by && p.by !== 'robo' ? p.by : MODERATORS[0], rep = h('input', { type: 'checkbox', checked: !!safety && !!to })
   const d = sheet(h('h2', null, `Bloquear ${p.name}?`), h('p', null, 'Este perfil some do seu celular e não consegue mais falar com você.'),
-    to ? [h('label', { className: 'liga' }, rep, 'Denunciar também à moderação, que pode retirar o selo desta pessoa'), why] : null,
     h('p', null, 'Em caso de ameaça, golpe ou agressão, guarde as mensagens e procure a polícia: 190 em emergência, 180 para violência contra a mulher.'),
-    btn('Bloquear', async () => { d.close(); if (rep.checked) { const v = to; try { await net.publish(C.toVerifier(sk, v, { type: 'denuncia', cat: safety ? 'seguranca' : '', who: p.pk, text: why.value })) } catch { toast('A denúncia não saiu: sem contato com os mensageiros.') } } const t = S.talks[p.pk]; S.block[p.pk] = 1; delete S.looks[p.pk]; delete S.due[p.pk]; if (S.paused?.pk === p.pk) resume(); S.ended[p.pk] = Date.now(); delete S.talks[p.pk]; delete S.likes[p.pk]
+    btn('Bloquear', async () => { d.close(); const t = S.talks[p.pk]; S.block[p.pk] = 1; delete S.looks[p.pk]; delete S.due[p.pk]; if (S.paused?.pk === p.pk) resume(); S.ended[p.pk] = Date.now(); delete S.talks[p.pk]; delete S.likes[p.pk]
       if (S.day?.deck[S.day.i]?.pk === p.pk) S.day.i++
       save(); listen(); go(t ? 'conversas' : 'hoje'); toast('Perfil bloqueado') }), btn('Cancelar', () => d.close(), 'leve'))
 }
@@ -458,8 +385,7 @@ function drawMsgs(p) {
       : m.k === 'par' ? [m.x === 'sim' ? 'Aceito: perfis pausados a dois.' : m.f === pk ? 'Você propôs pausar os perfis a dois.' : `${t.who.name} propôs pausar os perfis a dois.`, m.x === 'convite' && m.f !== pk && !S.paused && m.at > S.unpaused && btn('Aceitar', async e => { e.target.disabled = true; try { await say(p, { k: 'par', x: 'sim' }); drawMsgs(p) } catch { e.target.disabled = false; toast('Não saiu. Tente de novo.') } }, 'leve')] : m.x)),
     asked(t) && h('div', { className: 'dica' }, h('p', null, `${t.who.name} disse que vocês se encontraram. Foi isso mesmo?`), h('div', { className: 'acoes' }, btn('Não', () => answer(p, 'nao'), 'leve'), btn('Sim, confirmo', () => answer(p, 'sim'))), btn('Me senti em risco', () => danger({ ...t.who, pk: p }), 'leve')),
     S.due[p] && h('div', { className: 'dica' }, btn('Contar como foi o encontro', () => feedback(p))),
-    t.bad && h('div', { className: 'dica' }, h('p', null, 'O verificador retirou o selo desta pessoa. Evite encontros e não mande dinheiro nem dados.'), btn('Bloquear', () => block({ ...t.who, pk: p }), 'leve')),
-    both && !t.bad && t.msgs.length >= 4 && h('div', { className: 'dica' }, h('p', null, 'Só dá para saber se combina ao vivo.'), btn('Convidar para sair', () => meet(p), 'leve')),
+    both && t.msgs.length >= 4 && h('div', { className: 'dica' }, h('p', null, 'Só dá para saber se combina ao vivo.'), btn('Convidar para sair', () => meet(p), 'leve')),
   ].filter(Boolean))
   box.scrollTop = box.scrollHeight
 }
@@ -512,18 +438,16 @@ function perfil() {
   page(h('h1', null, 'Meu perfil'), h('p', { className: 'quieto' }, 'É assim que os outros veem você.'), card({ ...S.me, pk }, true),
     btn('Editar perfil', () => form(0)), btn('Conversar com a Casamenteira', interview, 'leve'),
     btn('Três olhares sobre você', olhares, 'leve'),
-    h('h2', null, 'Verificação'), h('p', null, S.seal && !S.seal.none ? (S.seal.photo ? 'Identidade verificada com documento.' : 'Identidade verificada, mas há foto que não foi conferida. Ela só aparece para os outros depois de uma nova verificação.') : 'Sem o selo, seu perfil não aparece para ninguém.'), !demo && btn(S.seal && !S.seal.none ? 'Pedir nova verificação' : 'Verificar minha identidade', verify, 'leve'),
+    h('h2', null, 'Seu grupo'), h('p', null, 'Só quem tem o código deste grupo vê os perfis e as fotos dele, inclusive os seus.'), !demo && [btn('Convidar alguém', invite, 'leve'), h('button', { type: 'button', className: 'link', onclick: moveGroup }, 'Trocar de grupo')],
     h('h2', null, 'O que a IA já sabe'), h('p', null, `${Object.keys(S.me.answers).length + Object.keys(S.priv).length} respostas suas e ${signals()} ${signals() === 1 ? 'sinal' : 'sinais'} de curtidas, conversas e encontros. ` + (S.peers ? `Também usa o aprendizado de ${S.peers} celulares.` : 'Por enquanto, aprende só com você.')),
     h('label', { className: 'liga' }, h('input', { type: 'checkbox', checked: S.share, onchange: e => { S.share = e.target.checked; S.merged = 0; save() } }), 'Ajudar a rede a aprender: uma vez por semana, enviar sem identificação só os números do modelo, com ruído. Respostas e escolhas não vão.'),
     h('button', { type: 'button', className: 'link', onclick: () => { S.log = {}; S.dates = []; S.looks = {}; S.focus = []; S.kept = {}; S.nets = S.anchor = null; S.peers = 0; S.dirty = true; AI = null; save(); toast('A IA esqueceu suas escolhas'); perfil() } }, 'Fazer a IA esquecer minhas escolhas'),
     h('label', { className: 'liga' }, h('input', { type: 'checkbox', checked: S.far, onchange: e => { S.far = e.target.checked; save() } }), 'Mostrar pessoas de qualquer lugar'),
     !demo && [h('h2', null, 'Cópia de segurança'), h('p', null, 'Não existe “esqueci a senha”: se perder o celular sem ter uma cópia, o perfil não volta.'), btn('Guardar cópia', backup, 'leve'),
-      h('details', null, h('summary', null, 'Verificadores em quem confio'), h('p', null, 'Um código por linha. Só aparecem pessoas com selo de um deles.'), h('textarea', { id: 'verif', rows: 4, value: S.verifiers.join('\n'), ariaLabel: 'Códigos dos verificadores' }),
-        btn('Salvar verificadores', () => { S.verifiers = document.getElementById('verif').value.split(/\s+/).filter(x => /^[0-9a-f]{64}$/.test(x)); S.seal = null; S.day = null; save(); toast('Verificadores salvos') }, 'leve')),
       h('details', null, h('summary', null, 'Mensageiros'), h('p', null, 'São os servidores públicos que carregam os bilhetes. Vocês só se encontram se tiverem pelo menos um em comum.'),
         h('textarea', { id: 'relays', rows: 4, value: f, ariaLabel: 'Endereços dos mensageiros, um por linha' }), btn('Salvar mensageiros', () => {
           const r = document.getElementById('relays').value.split(/\s+/).filter(x => /^wss:\/\/[^\s]+$/.test(x)); if (!r.length) return toast('Escreva ao menos um endereço que comece com wss://')
-          S.relays = r; S.pub = 0; S.seal = null; save(); location.reload() }, 'leve')),
+          S.relays = r; S.pub = 0; save(); location.reload() }, 'leve')),
       h('button', { type: 'button', className: 'link', onclick: wipe }, 'Apagar meu perfil')])
 }
 function backup() {
@@ -542,9 +466,9 @@ function restore() {
 function wipe() {
   const d = sheet(h('h2', null, 'Apagar meu perfil?'), h('p', null, 'O app apaga tudo deste celular e pede aos mensageiros que apaguem o perfil. A maioria obedece, mas ninguém consegue garantir que não existam cópias.'),
     btn('Apagar', async () => { try {
-      const t = Math.floor(Date.now() / 1000); await dropPics()
-      await net.publish(C.blankEvent(sk, C.geohash(S.geo[0], S.geo[1])))
-      await net.publish(C.sign({ kind: 5, created_at: t, content: '', tags: [['a', `${C.KIND}:${pk}:${C.APP}`], ['k', String(C.KIND)]] }, sk)).catch(() => {})
+      await dropPics()
+      await net.publish(C.blankEvent(sk, gk))
+      
       localStorage.removeItem(KEY); location.reload() } catch { toast('Sem contato com os mensageiros. O perfil não foi apagado; tente de novo com internet.') } }), btn('Cancelar', () => d.close(), 'leve'))
 }
 
@@ -591,7 +515,7 @@ function draw(step) {
       show(); if (bad) toast('Uma ou mais fotos não puderam ser usadas.'); else if (L.length && F.pics.length >= C.MAX_PHOTOS) toast(`O limite é de ${C.MAX_PHOTOS} fotos.`) } }); show()
     return wrap(h('h1', null, 'Nas suas palavras'), h('p', null, 'Complete ao menos uma. É daqui que as conversas começam.'),
       Object.entries(C.PROMPTS).map(([k, t]) => h('label', null, t + '…', h('textarea', { rows: 2, maxLength: 160, value: F.prompts[k] ?? '', oninput: e => F.prompts[k] = e.target.value }))),
-      h('h3', null, 'Fotos'), h('p', null, `Até ${C.MAX_PHOTOS}, e são opcionais. Só aparecem as que tiverem o seu rosto conferido na verificação. No perfil, qualquer pessoa pode ver e copiar; se preferir, mande só na conversa.`), prev, file, add,
+      h('h3', null, 'Fotos'), h('p', null, `Até ${C.MAX_PHOTOS}, e são opcionais. Use só fotos suas. Quem está no grupo vê e pode copiar; se preferir, mande só na conversa.`), prev, file, add,
       foot(() => Object.values(F.prompts).some(x => x.trim()) ? '' : 'Complete ao menos uma frase.'))
   }
   const ok = h('input', { type: 'checkbox' })
@@ -599,27 +523,59 @@ function draw(step) {
     if (!ok.checked) return toast('Marque que você leu e concorda.')
     b.disabled = true; const old = S, first = !S.me
     S = { ...S, sk: S.sk || C.bytesToHex(C.generateSecretKey()), me: C.cleanProfile({ ...F, photos: F.pics.map(C.photoHash) }), pics: F.pics, wants: F.wants, geo: F.geo, day: null }
-    try { if (!net) { sk = C.hexToBytes(S.sk); pk = C.getPublicKey(sk); net = relayNet(S.relays) }
-      b.textContent = 'Publicando…'; await publishMe(); toast('Perfil publicado'); S.seal = null; S.dirty = true; if (first) { await start(); interview() } else go('hoje') }
+    try { if (!net) { sk = C.hexToBytes(S.sk); pk = C.getPublicKey(sk); net = relayNet(S.relays) } gk = C.groupKey(S.group)
+      b.textContent = 'Publicando…'; await publishMe(); toast('Perfil publicado'); S.dirty = true; if (first) { await start(); interview() } else go('hoje') }
     catch { S = old; if (first) { net?.close?.(); net = null } b.disabled = false; b.textContent = 'Publicar perfil'; toast('Não deu para publicar. Confira a internet e tente de novo.') } })
-  wrap(h('h1', null, 'O que fica público'), h('p', null, 'Para as pessoas acharem você sem uma empresa no meio, seu perfil fica aberto na rede.'),
-    h('h3', null, 'Qualquer pessoa pode ver'), h('ul', { className: 'cuidados' }, ['Apelido, idade, gênero e quem você quer conhecer', 'Região aproximada (um quadro de uns 40 por 20 km)', 'Suas respostas, suas frases e as fotos, se colocou'].map(x => h('li', null, x))),
+  wrap(h('h1', null, 'Quem vê o quê'),
+    h('h3', null, 'Quem tem o código do grupo'), h('ul', { className: 'cuidados' }, ['Apelido, idade, gênero e quem você quer conhecer', 'Cidade e região aproximada', 'Suas respostas, suas frases e as fotos, se colocou'].map(x => h('li', null, x))),
     h('h3', null, 'Só você sabe'), h('ul', { className: 'cuidados' }, ['O que você aceita ou não na outra pessoa', 'Suas curtidas e o que achou dos encontros', 'Sua localização exata, que o app não guarda'].map(x => h('li', null, x))),
     h('h3', null, 'Só o par consegue ler'), h('ul', { className: 'cuidados' }, ['Bilhetes e mensagens'].map(x => h('li', null, x))),
     h('p', null, 'Quem você quer conhecer pode revelar sua orientação sexual. Se isso for um risco para você, não publique.'),
-    h('h3', null, 'Depois de publicar'), h('p', null, 'Seu rosto é conferido com um documento oficial, fora do app. Sem isso, seu perfil não aparece.'),
+    h('p', null, 'Ninguém confere a identidade das pessoas aqui: a segurança do grupo depende de quem é convidado. Tudo fica cifrado nos servidores, mas alguém do grupo pode passar o código adiante ou copiar o que vê.'),
     h('label', { className: 'liga' }, ok, 'Tenho 18 anos ou mais, li e concordo em publicar essas informações'),
     h('div', { className: 'acoes' }, btn('Voltar', () => draw(step - 1), 'leve'), b))
+}
+
+// ---------- Grupo ----------
+const RULE = 'Convide só pessoas adultas que você conhece de verdade. Quem recebe o código vê os perfis e as fotos de todo o grupo.'
+function askGroup(then) {
+  const i = h('input', { autocomplete: 'off', autocapitalize: 'characters', placeholder: 'ABCD-EFGH-JKMN-PQRS' }), use = c => { S.group = c; save(); then() }
+  paint(h('main', null, h('h1', null, 'Entre com um convite'), h('p', null, 'O Correio Elegante funciona em grupos fechados. Cole o convite ou o código que você recebeu.'), h('label', null, 'Convite ou código', i),
+    btn('Entrar no grupo', () => { const c = C.cleanGroup(i.value); c ? use(c) : toast('Confira o código: são 16 letras e números.') }),
+    h('h2', null, 'Não recebeu convite?'), h('p', null, 'Comece um grupo novo e chame gente do seu bairro, do trabalho ou da sua turma.'), btn('Criar um grupo', () => {
+      const ok = h('input', { type: 'checkbox' }), d = sheet(h('h2', null, 'Criar um grupo'), h('p', null, RULE), h('label', { className: 'liga' }, ok, 'Entendi e vou convidar só maiores de 18 anos'), btn('Criar', () => { if (!ok.checked) return toast('Marque que você entendeu.'); d.close(); use(C.newGroup()); toast('Grupo criado') }), btn('Cancelar', () => d.close(), 'leve')) }, 'leve')))
+}
+async function invite() {
+  const link = location.href.split('#')[0].split('?')[0] + '#convite=' + S.group, text = `Entre no meu grupo do Correio Elegante (só para maiores de 18 anos): ${link}`
+  const d = sheet(h('h2', null, 'Convidar alguém'), h('p', null, RULE), h('p', null, 'Código do grupo:'), h('p', { className: 'codigo' }, S.group), btn('Enviar convite', async () => {
+    try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Convite copiado') } } catch (e) { if (e.name !== 'AbortError') toast('Copie o código acima e envie.') } }), btn('Fechar', () => d.close(), 'leve'))
+}
+function moveGroup() {
+  const d = sheet(h('h2', null, 'Trocar de grupo?'), h('p', null, 'Seu perfil sai deste grupo e vai para o novo. Suas conversas continuam.'), btn('Trocar', async e => { e.target.disabled = true
+    try { await dropPics(); await net.publish(C.blankEvent(sk, gk)) } catch { e.target.disabled = false; return toast('Sem contato com os mensageiros. Tente de novo.') }
+    d.close(); S.group = ''; S.pub = 0; S.day = null; save(); askGroup(async () => { gk = C.groupKey(S.group); await publishMe().catch(() => {}); go('hoje') }) }), btn('Cancelar', () => d.close(), 'leve'))
+}
+// Até a versão 0.4 os perfis ficavam abertos na rede. Quem vem de lá tem o perfil antigo recolhido.
+async function leaveOpenNet() {
+  if (!S.pub) return
+  const key = C.hexToBytes(S.sk), n = relayNet(S.relays), t = Math.floor(Date.now() / 1000), off = (d, more = []) => n.publish(C.sign({ kind: C.KIND, created_at: t, content: '', tags: [['d', d], ...more] }, key))
+  try { await off(C.APP, [['t', C.APP]]); for (let i = 0; i < 6; i++) await off(`${C.APP}-foto-${i}`); S.pub = 0; S.picPub = null; save() } catch {} finally { n.close() }
 }
 
 // ---------- Entrada ----------
 function welcome() {
   paint(h('main', { className: 'capa' }, h('div', { className: 'varal' }, [...'abcdefg'].map((_, i) => h('i', { className: COLORS[i % 4] }))),
     h('h1', null, 'Correio Elegante'), h('p', { className: 'grande' }, 'Você manda um bilhete. A pessoa só descobre se também mandar um para você.'),
-    h('p', null, 'Sete pessoas por dia, todas com identidade verificada, sugeridas por uma IA que aprende com você no próprio celular. Sem anúncio, sem plano pago e sem empresa guardando suas conversas.'),
-    !self.SO_DEMO && btn('Criar meu perfil', () => form(0)), btn('Ver demonstração', async e => { e.target.disabled = true; e.target.textContent = 'Preparando…'; demo = true; S = { ...fresh(), sk: C.bytesToHex(C.generateSecretKey()), me: DEMO_ME, wants: DEMO_WANTS, geo: [-22.91, -43.2] }; await start() }, self.SO_DEMO ? '' : 'leve'),
+    h('p', null, 'Sete pessoas por dia, todas do seu grupo de convidados, sugeridas por uma IA que aprende com você no próprio celular. Sem anúncio, sem plano pago e sem empresa guardando suas conversas.'),
+    !self.SO_DEMO && btn('Criar meu perfil', () => S.group ? form(0) : askGroup(() => form(0))), btn('Ver demonstração', async e => { e.target.disabled = true; e.target.textContent = 'Preparando…'; demo = true; S = { ...fresh(), sk: C.bytesToHex(C.generateSecretKey()), me: DEMO_ME, wants: DEMO_WANTS, geo: [-22.91, -43.2], group: C.newGroup() }; await start() }, self.SO_DEMO ? '' : 'leve'),
     self.SO_DEMO ? h('p', { className: 'quieto pequeno' }, 'Versão de demonstração: as pessoas são inventadas e nada fica salvo.') : h('button', { type: 'button', className: 'link', onclick: restore }, 'Já tenho uma cópia do meu perfil')))
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && net && S.me) listen() })
 if (location.protocol === 'https:' && 'serviceWorker' in navigator && document.querySelector('link[rel=manifest]')) navigator.serviceWorker.register('sw.js').catch(() => {})
-S = load(); S.sk && S.me ? start() : welcome()
+function takeInvite() {
+  if (!location.hash.startsWith('#convite=') || self.SO_DEMO) return
+  const c = C.cleanGroup(location.hash); history.replaceState(null, '', location.pathname)   // o código não fica no histórico
+  if (c && !S.group) { S.group = c; save(); toast('Convite aceito. Agora crie seu perfil.') } else if (c && c !== S.group) toast('Você já está em outro grupo. Para mudar, use Meu perfil > Trocar de grupo.')
+}
+addEventListener('hashchange', () => { if (!demo) takeInvite() })
+S = load(); takeInvite(); S.sk && S.me ? start() : welcome()
