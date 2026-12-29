@@ -2,8 +2,9 @@
 import { build } from 'esbuild'
 import { readFileSync as r, writeFileSync as w, mkdirSync, copyFileSync } from 'node:fs'
 mkdirSync('docs', { recursive: true })
-for (const f of ['icone-192.png', 'icone-512.png']) copyFileSync(f, 'docs/' + f)
+for (const f of ['icone-192.png', 'icone-512.png', 'previa.png']) copyFileSync(f, 'docs/' + f)
 const bundle = async f => (await build({ entryPoints: [f], bundle: true, minify: true, format: 'iife', target: 'es2022', charset: 'utf8', write: false })).outputFiles[0].text.replace(/<\/script/g, '<\\/script')
+const SITE = 'https://costabcassio.github.io/correio-elegante/', SOBRE = 'Você manda um bilhete. A pessoa só descobre se também mandar um para você. Grátis, sem anúncio, de código aberto. Para maiores de 18 anos.'
 const js = await bundle('src/app.js')
 // Conferência de idade: arquivo à parte, carregado só quando precisa.
 w('docs/idade.js', (await build({ entryPoints: ['src/idade.js'], bundle: true, minify: true, format: 'esm', target: 'es2022', platform: 'browser', external: ['fs', 'crypto', 'util', 'os', 'worker_threads', 'path', 'node-fetch', 'string_decoder'], write: false, logLevel: 'error' })).outputFiles[0].text)
@@ -18,9 +19,9 @@ const html = (head, code = js, title = 'Correio Elegante') => `<!doctype html><h
 w('correio-elegante.html', html(''))
 // Só a demonstração, para abrir por link em qualquer celular (sem rede e sem cadastro).
 w('demonstracao.html', html('<meta name="claude:search" content="Demonstração em português de um app de encontros gratuito e descentralizado, chamado Correio Elegante. A pessoa vê perfis inventados em cartões coloridos no formato de bandeirinha, manda bilhetes, conversa, convida para sair e conta como foi o encontro. Um protótipo clicável de app de namoro.">', 'self.SO_DEMO=true;' + js).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '').replace(',viewport-fit=cover', ''))
-w('docs/index.html', html('<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-192.png">'))
+w('docs/index.html', html(`<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Correio"><meta name="description" content="${SOBRE}"><meta property="og:type" content="website"><meta property="og:locale" content="pt_BR"><meta property="og:url" content="${SITE}"><meta property="og:title" content="Correio Elegante: encontros de graça"><meta property="og:description" content="${SOBRE}"><meta property="og:image" content="${SITE}previa.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><link rel="canonical" href="${SITE}">`))
 w('docs/.nojekyll', '')
-w('docs/manifest.webmanifest', JSON.stringify({ name: 'Correio Elegante', short_name: 'Correio', lang: 'pt-BR', start_url: './', scope: './', display: 'standalone', background_color: '#eef2fb', theme_color: '#eef2fb', icons: [192, 512].map(s => ({ src: `icone-${s}.png`, sizes: `${s}x${s}`, type: 'image/png', purpose: 'any maskable' })) }))
+w('docs/manifest.webmanifest', JSON.stringify({ name: 'Correio Elegante', short_name: 'Correio', lang: 'pt-BR', id: './', categories: ['social', 'lifestyle'], description: SOBRE, start_url: './', scope: './', display: 'standalone', background_color: '#eef2fb', theme_color: '#eef2fb', icons: [192, 512].map(s => ({ src: `icone-${s}.png`, sizes: `${s}x${s}`, type: 'image/png', purpose: 'any maskable' })) }))
 w('docs/sw.js', `const V='ce-${Date.now()}',A=['./','manifest.webmanifest','icone-192.png'];
 addEventListener('install',e=>{skipWaiting();e.waitUntil(caches.open(V).then(c=>c.addAll(A)))});
 addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('ce-')&&x!==V).map(x=>caches.delete(x))))));

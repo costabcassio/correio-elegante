@@ -2,7 +2,7 @@
 
 App de encontros gratuito, aberto e sem servidor central. Funciona no navegador do celular (Android e iPhone) e pode ser instalado na tela inicial.
 
-> Nome provisório. Versão 0.7.0: protótipo funcional, ainda sem auditoria de segurança nem revisão jurídica. Leia "Limites conhecidos" e "Antes de divulgar".
+> Nome provisório. Versão 0.8.0: protótipo funcional, ainda sem auditoria de segurança nem revisão jurídica. Leia "Limites conhecidos" e "Antes de divulgar".
 
 ## Como funciona
 
@@ -11,6 +11,10 @@ App de encontros gratuito, aberto e sem servidor central. Funciona no navegador 
 3. O celular pede aos mensageiros só os perfis da região e fica com os que estão dentro do raio escolhido (5 a 100 km, ou qualquer distância) e escolhe até 7 por dia. A localização é um quadro de uns 5 km, nunca o ponto exato, e se atualiza quando o app é aberto. O perfil continua visível com o app fechado, por até 30 dias. O cálculo acontece no aparelho.
 4. Um "bilhete" é gravado num endereço que só os dois envolvidos conseguem calcular, assinado por uma chave descartável. Quem recebe só o encontra se também mandar um.
 5. Com bilhete dos dois lados, abre a conversa, cifrada de ponta a ponta (NIP-44).
+
+## Instalar como app
+
+Sem loja e de graça. Android: abra o site no Chrome e toque em "Instalar como app". iPhone: abra no Safari, Compartilhar, "Adicionar à Tela de Início", e só então crie o perfil (o app instalado não enxerga o que foi salvo no Safari).
 
 ## O que foi feito diferente
 
