@@ -2,12 +2,13 @@ import test from 'node:test'; import assert from 'node:assert/strict'
 import * as C from '../src/core.js'
 const base = { name: 'Ana', age: 30, gender: 'm', seek: ['h'], range: [25, 40], city: 'X', answers: { cigarro: 0 }, prompts: { domingo: 'sol' }, photos: [] }
 const him = { ...base, name: 'Zé', gender: 'h', seek: ['m'] }
+const G = C.groupKey(C.newGroup())
 const K = () => { const sk = C.generateSecretKey(); return { sk, pk: C.getPublicKey(sk) } }
 test('geohash confere com o valor de referência', () => { assert.equal(C.geohash(57.64911, 10.40744, 6), 'u4pruy'); assert.equal(C.around(-22.91, -43.2).length, 25) })
 test('perfil: ida e volta, e recusa menor, robô sem custo e adulteração', async () => {
-  const a = K(), ev = C.sign(await C.mine(C.profileTemplate(base, '75cm', a.pk), C.POW_BITS), a.sk)
-  assert.equal(C.readProfile(ev).name, 'Ana')
-  assert.equal(C.readProfile(JSON.parse(JSON.stringify(ev).replace('Ana', 'Eva'))), null)
+  const a = K(), ev = C.sign(await C.mine(C.profileTemplate(base, '75cm', a.pk, G), C.POW_BITS), a.sk)
+  assert.equal(C.readProfile(ev, G).name, 'Ana'); assert.equal(C.readProfile(ev, G).geo, '75cm')
+  assert.equal(C.readProfile({ ...JSON.parse(JSON.stringify(ev)), created_at: ev.created_at - 1 }, G), null)
   assert.equal(C.cleanProfile({ ...base, age: 17 }), null)
   assert.equal(C.cleanProfile({ ...base, gender: 'constructor' }), null)
   assert.deepEqual(C.cleanProfile({ ...base, photos: ['https://espiao/x.jpg', 'a'.repeat(64), 'a'.repeat(64)] }).photos, ['a'.repeat(64)])
@@ -35,27 +36,21 @@ test('cópia de segurança só abre com a senha', () => {
   const s = C.seal({ a: 1 }, 'senha-comprida'); assert.deepEqual(C.unseal(s, 'senha-comprida'), { a: 1 }); assert.throws(() => C.unseal(s, 'outra-senha'))
 })
 
-test('selo: exige verificador aceito, idade que bate e foto igual; retirada vale', () => {
-  const v = K(), falso = K(), a = K(), foto = 'data:image/jpeg;base64,AAAA', F = C.photoHash(foto), p = { ...base, pk: a.pk, photos: [F] }
-  const mk = (k, x = {}, r) => C.readSeal(C.sealEvent(k.sk, { pk: a.pk, age: 30, photos: [F], mark: 'm', ...x }, r), [v.pk])
-  assert.equal(mk(falso), null)
-  assert.equal(C.withSeal(p, [mk(v)]).photos[0], F); assert.equal(C.withSeal(p, []), null)
-  assert.deepEqual(C.withSeal({ ...p, photos: ['b'.repeat(64), F] }, [mk(v)]).photos, [F])
-  assert.equal(C.withSeal({ ...p, age: 25 }, [mk(v)]), null); assert.equal(C.withSeal({ ...p, pk: v.pk }, [mk(v)]), null)
-  assert.equal(C.withSeal(p, [{ ...mk(v, {}, true), at: mk(v).at + 1 }]), null)
-})
-test('CPF, idade e marca única', () => {
-  assert.ok(C.validCPF('529.982.247-25')); assert.ok(!C.validCPF('529.982.247-24')); assert.ok(!C.validCPF('111.111.111-11'))
-  assert.equal(C.ageOn('2008-12-25', new Date(2026, 11, 24)), 17); assert.equal(C.ageOn('2008-12-24', new Date(2026, 11, 24)), 18)
-  const v = K(), w = K(); assert.equal(C.cpfMark(v.sk, '1'), C.cpfMark(v.sk, '1')); assert.notEqual(C.cpfMark(v.sk, '1'), C.cpfMark(w.sk, '1'))
-})
-test('recado ao verificador: só ele lê, e a identidade é provada', () => {
-  const a = K(), v = K(), x = K(), e = C.toVerifier(a.sk, v.pk, { type: 'pedido', code: '123456' })
-  assert.equal(C.fromPerson(e, v.sk).pk, a.pk); assert.equal(C.fromPerson(e, x.sk), null); assert.ok(!JSON.stringify(e).includes(a.pk))
-})
 
 test('quem começa: ela decide; nos outros pares, qualquer um', () => {
   const m = { gender: 'm' }, mo = { gender: 'm', open: true }, h = { gender: 'h' }
   assert.deepEqual([C.lead(m, h), C.lead(h, m), C.lead(mo, h), C.lead(h, mo), C.lead(m, m), C.lead(h, h)], ['eu', 'outro', 'ambos', 'ambos', 'ambos', 'ambos'])
   assert.equal(C.cleanProfile({ ...base, open: true }).open, true); assert.equal(C.cleanProfile(base).open, false); assert.equal(C.cleanProfile({ ...him, open: true }).open, false)
+})
+
+test('grupo: sem o código não se lê perfil, foto, região nem o nome do app', async () => {
+  const a = K(), other = C.groupKey(C.newGroup()), foto = 'data:image/jpeg;base64,' + 'QUFB'.repeat(9990), ev = C.sign(await C.mine(C.profileTemplate(base, '75cm', a.pk, G), C.POW_BITS), a.sk), f = C.photoEvent(a.sk, 0, foto, G)
+  assert.equal(C.readProfile(ev, other), null); assert.equal(C.readPhoto(f, other), ''); assert.equal(C.readPhoto(f, G), foto)
+  for (const e of [ev, f]) { const t = JSON.stringify(e); for (const x of ['Ana', '75cm', 'image/jpeg', C.APP]) assert.ok(!t.includes(x), x); assert.ok(t.length < 65536, String(t.length)) }
+  assert.ok(C.isBlank(C.blankEvent(a.sk, G), G)); assert.ok(!C.isBlank(C.blankEvent(a.sk, G), other))
+})
+test('código do grupo: aceita convite, minúsculas e espaços; recusa o resto', () => {
+  const c = C.newGroup(); assert.match(c, /^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/); assert.notEqual(c, C.newGroup())
+  for (const t of [c, c.toLowerCase(), c.replaceAll('-', ' '), `https://x.io/app/#convite=${c}`, `Entre no meu grupo: https://x.io/#convite=${c}`]) assert.equal(C.cleanGroup(t), c)
+  for (const t of ['', 'abc', null, c + 'A', c.replace(/.$/, '0')]) assert.equal(C.cleanGroup(t), '')
 })
