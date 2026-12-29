@@ -7,10 +7,10 @@ const types = { html: 'text/html', js: 'text/javascript', png: 'image/png', webm
 const srv = http.createServer((q, s) => { const f = 'docs' + (q.url === '/' ? '/index.html' : q.url.split('?')[0]); if (!existsSync(f)) return s.writeHead(404).end(); s.writeHead(200, { 'content-type': types[f.split('.').pop()] }).end(readFileSync(f)) }).listen(8088, '127.0.0.1')
 const br = await chromium.launch({ executablePath: process.env.CHROME })
 const errs = []
-async function phone(n, url = 'http://127.0.0.1:8088/') {
+async function phone(n, url = 'http://127.0.0.1:8088/', adult = 1) {
   const c = await br.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 }), p = await c.newPage()
   p.setDefaultTimeout(9000); p.on('pageerror', e => errs.push(n + ': ' + e.message)); p.on('console', m => m.type() === 'error' && errs.push(n + ': ' + m.text()))
-  await p.addInitScript(() => { const k = 'correio-elegante'; if (!localStorage.getItem(k)) localStorage.setItem(k, JSON.stringify({ relays: ['ws://127.0.0.1:7001', 'ws://127.0.0.1:7002'] })) })
+  await p.addInitScript(adult => { const k = 'correio-elegante'; if (!localStorage.getItem(k)) localStorage.setItem(k, JSON.stringify({ adult, relays: ['ws://127.0.0.1:7001', 'ws://127.0.0.1:7002'] })) }, adult)
   await p.goto(url); return p
 }
 const B = (p, t) => p.getByRole('button', { name: t, exact: true })
@@ -18,7 +18,6 @@ const shot = (p, n) => p.screenshot({ path: `/tmp/shots/${n}.png` })
 const wide = async (p, n) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'estoura a largura: ' + n)
 async function signup(p, name, sou, quero, phrase, gps) {
   await B(p, 'Criar meu perfil').click()
-  if (name === 'Ana') { await p.getByLabel('Convite').fill('errado'); await B(p, 'Entrar').click(); await p.getByText('não está completo').waitFor(); await shot(p, '40-grupo'); await p.getByLabel('Convite').fill('Oi! Entre: http://x/#convite=' + group + '\n\nNo iPhone: abra no Safari'.replace(/\n/g, ' ')); await B(p, 'Entrar').click() }
   await p.getByLabel('Como quer ser chamado').fill(name); { const o = await p.locator('select').evaluateAll(L => L.slice(0, 3).map(s => Math.min(...[...s.options].map(x => +x.value).filter(Boolean)))); assert.ok(o.every(n => n >= 18), 'idade abaixo de 18: ' + o) }
   await B(p, sou).first().click(); await B(p, quero).last().click(); if (gps) { await B(p, 'Usar minha localização').click(); await p.getByText('Localização usada').waitFor() } else await p.getByLabel('Ou escolha a cidade').selectOption({ label: 'Rio de Janeiro' })
   assert.equal(await B(p, 'Pode me escrever primeiro').count(), name === 'Ana' ? 1 : 0)
@@ -32,21 +31,19 @@ async function signup(p, name, sou, quero, phrase, gps) {
   if (name === 'Ana') await shot(p, '12-entrevista'); await wide(p, 'entrevista')
   await B(p, 'Parar por aqui').click(); await p.getByRole('heading', { name: 'Hoje' }).waitFor()
 }
-import { newGroup } from '../src/core.js'
-const group = newGroup()
 const a = await phone('Ana'), z = await phone('Ze')
 await shot(a, '1-capa')
 await signup(a, 'Ana', 'Mulher', 'Homem', 'sol e <img src=x onerror=alert(1)>'); await a.getByText('Ainda não há ninguém').waitFor()
-// convite por link: só quem tem o código entra no grupo
-await a.locator('#nav button').nth(2).click(); await B(a, 'Convidar alguém').click(); await a.waitForTimeout(300); await shot(a, '41-convite'); await B(a, 'Fechar').click(); await a.locator('#nav button').nth(0).click()
-const fora = await phone('fora'); await fora.goto('http://127.0.0.1:8088/#convite=AAAA-AAAA-AAAA-AAAA'); await fora.getByText('Convite aceito').waitFor(); await signup(fora, 'Fora', 'Homem', 'Mulher', 'oi'); await fora.getByText('Ainda não há ninguém').waitFor(); assert.equal(await fora.getByText('Ana, 34').count(), 0)
+// divulgar é opcional: o link é só o endereço do app
+await a.locator('#nav button').nth(2).click(); assert.equal(await B(a, 'Divulgar o app').count(), 1); await a.locator('#nav button').nth(0).click()
+// sem ter passado pela conferência de idade não se chega ao cadastro
+{ const f = await phone('menor', undefined, 0); await B(f, 'Criar meu perfil').click(); await f.getByRole('heading', { name: 'Só para maiores de 18 anos' }).waitFor(); assert.equal(await f.getByLabel('Como quer ser chamado').count(), 0); await shot(f, '40-idade'); await wide(f, 'idade'); await f.context().close() }
 // raio: quem está em Petrópolis (~44 km) não vê Ana em 25 km, vê em 50 km; ao se mudar, o perfil acompanha
-{ const c = await phone('Caio'); await c.context().grantPermissions(['geolocation']); await c.context().setGeolocation({ latitude: -22.5112, longitude: -43.1779 }); await c.goto('http://127.0.0.1:8088/#convite=' + group); await c.getByText('Convite aceito').waitFor()
+{ const c = await phone('Caio'); await c.context().grantPermissions(['geolocation']); await c.context().setGeolocation({ latitude: -22.5112, longitude: -43.1779 }); 
   await signup(c, 'Caio', 'Homem', 'Mulher', 'serra', true); await c.getByText('Ainda não há ninguém').waitFor(); await B(c, 'Procurar até 50 km').click(); await c.getByRole('heading', { name: 'Ana, 34' }).waitFor(); await c.getByText('a uns 45 km').waitFor()
   const S0 = await c.evaluate(() => JSON.parse(localStorage['correio-elegante']).geo); assert.notDeepEqual(S0, [-22.5112, -43.1779])
   await c.context().setGeolocation({ latitude: -22.97, longitude: -43.19 }); await c.evaluate(() => { const k = 'correio-elegante', s = JSON.parse(localStorage[k]); s.gpsAt = 0; localStorage[k] = JSON.stringify(s) }); await c.reload(); await c.getByText(/a uns \d km|a menos de 5 km/).waitFor(); await shot(c, '42-distancia')
   await c.locator('#nav button').nth(2).click(); await B(c, 'Apagar meu perfil').click(); await B(c, 'Apagar').click(); await B(c, 'Criar meu perfil').waitFor(); await c.context().close() }   // com o app de Caio fechado, Ana e Zé seguem visíveis um para o outro
-await z.goto('http://127.0.0.1:8088/#convite=' + group); await z.reload(); assert.equal(new URL(z.url()).hash, '')
 await signup(z, 'Zé', 'Homem', 'Mulher', 'feijoada'); await z.getByRole('heading', { name: 'Ana, 34' }).waitFor()
 await z.locator('.galeria img').nth(2).waitFor(); assert.equal(await z.locator('.galeria img').count(), 3); assert.ok(!/^0/.test((await z.locator('main').innerText()).trim())); assert.equal(await z.locator('.bilhete blockquote img').count(), 0); await z.waitForTimeout(300); await shot(z, '31-galeria')
 assert.ok(!(await z.locator('.bilhete').textContent()).includes('Só a IA'))
@@ -71,7 +68,7 @@ assert.ok(await z.evaluate(() => Object.values(JSON.parse(localStorage['correio-
 // depois de um não, ele espera
 await invite(z, 'Cinema, Botafogo'); await a.getByText('Cinema, Botafogo').waitFor(); await B(a, 'Desta vez não').click(); await z.locator('.ela', { hasText: 'Desta vez não.' }).waitFor(); await B(z, 'Opções').click(); await B(z, 'Convidar para sair').last().click(); await z.getByText('Daqui a uma semana').waitFor(); await B(z, 'Entendi').click()
 await shot(z, '7-conversa')
-const raw = JSON.stringify([...r2.db.values()]); for (const s of ['Oi Zé!', 'feijoada?', 'Topa', 'feijoada', '"Ana', 'image/jpeg', 'Rio de Janeiro', group]) assert.ok(!raw.includes(s)); 
+const raw = JSON.stringify([...r2.db.values()]); for (const s of ['Oi Zé!', 'feijoada?', 'Topa', 'feijoada', '"Ana', 'image/jpeg', 'Rio de Janeiro']) assert.ok(!raw.includes(s)); 
 // cópia de segurança
 await B(a, 'Voltar').click(); await a.locator('#nav button').nth(2).click(); await shot(a, '8-perfil'); await B(a, 'Guardar cópia').click(); await a.getByLabel('Senha (10').fill('senha-bem-longa')
 const [dl] = await Promise.all([a.waitForEvent('download'), B(a, 'Baixar arquivo').click()]); await dl.saveAs('/tmp/copia.json')
@@ -97,14 +94,20 @@ await z.locator('#nav button').nth(1).click(); await z.locator('.lista button').
 await B(z, 'Opções').click(); await B(z, 'Encerrar com gentileza').click(); await z.getByText('Conversa encerrada').waitFor(); await a.waitForTimeout(500); await a.locator('#nav button').nth(1).click(); assert.equal(await a.locator('.lista button').count(), 0)
 await a.locator('#nav button').nth(2).click(); await B(a, 'Apagar meu perfil').click(); await B(a, 'Apagar').click(); await B(a, 'Criar meu perfil').waitFor();
 // denúncia até a retirada do selo
-// quem usava a versão aberta tem o perfil antigo recolhido e cai na tela do grupo
-{ const o = await phone('antigo'); const id = await o.evaluate(() => { const s = JSON.parse(localStorage['correio-elegante']); s.sk = '7'.repeat(64); s.pub = 1; s.geo = [-22.9, -43.2]; s.me = { name: 'Velho', age: 30, gender: 'h', seek: ['m'], range: [18, 60], city: '', answers: {}, prompts: { domingo: 'x' } }; localStorage['correio-elegante'] = JSON.stringify(s) }); await o.reload(); await o.getByText('Entre com um convite').waitFor(); await o.waitForTimeout(400)
+// quem usava a versão aberta antiga tem aquele perfil recolhido
+{ const o = await phone('antigo'); const id = await o.evaluate(() => { const s = JSON.parse(localStorage['correio-elegante']); s.sk = '7'.repeat(64); s.pub = 1; s.geo = [-22.9, -43.2]; s.me = { name: 'Velho', age: 30, gender: 'h', seek: ['m'], range: [18, 60], city: '', answers: {}, prompts: { domingo: 'x' } }; localStorage['correio-elegante'] = JSON.stringify(s) }); await o.reload(); await o.waitForTimeout(1500)
+  await o.context().close()
   assert.ok([...r2.db.values()].some(e => e.content === '' && e.tags.some(t => t[0] === 'd' && t[1] === 'correio-elegante-v1'))) }
+// quem veio da rede por convite: perfil antigo recolhido, publicado de novo na rede aberta, sem perder nada
+{ const o = await phone('convite'), { groupKey, blankEvent, isBlank, NET } = await import('../src/core.js'), geo = [-22.9, -43.2], sk = new Uint8Array(32).fill(9), old = 'JJJJ-KKKK-LLLL-MMMM'
+  await o.evaluate(([geo, sk, group]) => { const s = JSON.parse(localStorage['correio-elegante']); Object.assign(s, { sk, group, geo, km: 25, pub: 1, picPub: { n: 2 }, me: { name: 'Vindo', age: 30, gender: 'm', seek: ['h'], range: [18, 60], city: 'Rio', answers: {}, prompts: { domingo: 'x' } } }); localStorage['correio-elegante'] = JSON.stringify(s) }, [geo, '09'.repeat(32), old])
+  await o.reload(); await o.waitForTimeout(3500); const pub = blankEvent(sk, groupKey(old), geo).pubkey, mine = [...r2.db.values()].filter(e => e.pubkey === pub)
+  assert.ok(mine.some(e => isBlank(e, groupKey(old))), 'perfil antigo não recolhido'); assert.ok(mine.some(e => e.content.length > 100), 'não publicou na rede aberta'); assert.equal(await o.evaluate(() => JSON.parse(localStorage['correio-elegante']).group), NET); await o.context().close() }
 // demonstração
 const d = await phone('demo'); await B(d, 'Ver demonstração').click(); await d.getByText('1 de 7').waitFor(); await wide(d, 'demo'); await d.screenshot({ path: '/tmp/shots/9-hoje.png', fullPage: true })
 for (let i = 0; i < 7; i++) { await B(d, 'Mandar bilhete').click(); await d.waitForTimeout(250); const x = B(d, 'Depois'); if (await x.count()) await x.click(); if (await B(d, 'Ver conversas').count()) { await d.keyboard.press('Escape'); break } }
 // ela muda a escolha editando o perfil
-{ const w = await phone('w'); await w.goto('http://127.0.0.1:8088/#convite=' + group); await w.getByText('Convite aceito').waitFor(); await B(w, 'Criar meu perfil').click(); await B(w, 'Mulher').first().click(); await B(w, 'Homem').last().click(); assert.equal(await B(w, 'Eu começo').getAttribute('aria-pressed'), 'true'); await B(w, 'Pode me escrever primeiro').click(); assert.equal(await B(w, 'Eu começo').getAttribute('aria-pressed'), 'false'); await w.screenshot({ path: '/tmp/shots/27-escolha.png', fullPage: true }); await wide(w, 'escolha') }
+{ const w = await phone('w'); await B(w, 'Criar meu perfil').click(); await B(w, 'Mulher').first().click(); await B(w, 'Homem').last().click(); assert.equal(await B(w, 'Eu começo').getAttribute('aria-pressed'), 'true'); await B(w, 'Pode me escrever primeiro').click(); assert.equal(await B(w, 'Eu começo').getAttribute('aria-pressed'), 'false'); await w.screenshot({ path: '/tmp/shots/27-escolha.png', fullPage: true }); await wide(w, 'escolha') }
 await d.locator('#nav button').nth(1).click(); await shot(d, '10-conversas')
 const names = await d.locator('.lista strong').allTextContents(); assert.ok(names.length >= 4)
 for (const n of names.slice(0, 3)) {

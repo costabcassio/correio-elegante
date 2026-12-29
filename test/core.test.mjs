@@ -2,7 +2,7 @@ import test from 'node:test'; import assert from 'node:assert/strict'
 import * as C from '../src/core.js'
 const base = { name: 'Ana', age: 30, gender: 'm', seek: ['h'], range: [25, 40], city: 'X', answers: { cigarro: 0 }, prompts: { domingo: 'sol' }, photos: [] }
 const him = { ...base, name: 'Zé', gender: 'h', seek: ['m'] }
-const G = C.groupKey(C.newGroup())
+const G = C.groupKey('rede de teste')
 const K = () => { const sk = C.generateSecretKey(); return { sk, pk: C.getPublicKey(sk) } }
 test('geohash confere com o valor de referência', () => { assert.equal(C.geohash(57.64911, 10.40744, 6), 'u4pruy') })
 test('perfil: ida e volta, e recusa menor, robô sem custo e adulteração', async () => {
@@ -44,17 +44,17 @@ test('quem começa: ela decide; nos outros pares, qualquer um', () => {
 })
 
 test('grupo: sem o código não se lê perfil, foto, região nem o nome do app', async () => {
-  const a = K(), other = C.groupKey(C.newGroup()), foto = 'data:image/jpeg;base64,' + 'QUFB'.repeat(9990), ev = C.sign(await C.mine(C.profileTemplate(base, '75cmd', a.pk, G), C.POW_BITS), a.sk), f = C.photoEvent(a.sk, 0, foto, G)
+  const a = K(), other = C.groupKey('outra'), foto = 'data:image/jpeg;base64,' + 'QUFB'.repeat(9990), ev = C.sign(await C.mine(C.profileTemplate(base, '75cmd', a.pk, G), C.POW_BITS), a.sk), f = C.photoEvent(a.sk, 0, foto, G)
   assert.equal(C.readProfile(ev, other), null); assert.equal(C.readPhoto(f, other), ''); assert.equal(C.readPhoto(f, G), foto)
   for (const e of [ev, f]) { const t = JSON.stringify(e); for (const x of ['"Ana', '75cmd"', 'image/jpeg', C.APP]) assert.ok(!t.includes(x), x); assert.ok(t.length < 65536, String(t.length)) }
-  assert.ok(C.isBlank(C.blankEvent(a.sk, G), G)); assert.ok(!C.isBlank(C.blankEvent(a.sk, G), other))
+  assert.ok(C.isBlank(C.blankEvent(a.sk, G, [-22.9, -43.2]), G)); assert.ok(!C.isBlank(C.blankEvent(a.sk, G, [-22.9, -43.2]), other))
 })
-test('código do grupo: aceita convite, minúsculas e espaços; recusa o resto', () => {
-  const c = C.newGroup(); assert.match(c, /^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/); assert.notEqual(c, C.newGroup())
-  for (const t of [c, c.toLowerCase(), c.replaceAll('-', ' '), `https://x.io/app/#convite=${c}`, `Entre no meu grupo: https://x.io/#convite=${c}`, `Entre: https://x.io/#convite=${c}No iPhone: abra no Safari`, `Entre: https://x.io/#convite=${c}\n\nNo iPhone`]) assert.equal(C.cleanGroup(t), c)
-  for (const t of ['', 'abc', null, c + 'A', c.replace(/.$/, '0')]) assert.equal(C.cleanGroup(t), '')
+test('região: o filtro acha quem está no raio e deixa de fora quem está longe', async () => {
+  const rio = [-22.9068, -43.1729], pet = [-22.5112, -43.1779], sp = [-23.55, -46.63]
+  for (const [p, km, ok] of [[rio, 5, 1], [pet, 50, 1], [sp, 100, 0]]) { const e = C.profileTemplate(base, C.geohash(...p), K().pk, G), g = e.tags.find(t => t[0] === 'g')[1]; assert.equal(C.profileFilter(G, rio, km)['#g'].includes(g), !!ok) }
+  for (let i = 0; i < 400; i++) { const o = [rio[0] + Math.random() * 2 - 1, rio[1] + Math.random() * 2 - 1], km = C.distance(rio, o); for (const r of [5, 25, 100]) if (km <= r) assert.ok(C.cells(rio, r).includes(C.geohash(...o, 4)), o + ' ' + r) }
+  for (const g of [rio, [-33.7, -53.4], [2.8, -60.7]]) assert.ok(C.cells(g, 100).length <= 100, String(C.cells(g, 100).length)); assert.equal(C.profileFilter(G, rio, 0)['#g'], undefined)
 })
-
 test('distância: usa o centro do quadro e acerta com folga de poucos km', () => {
   const rio = [-22.9068, -43.1729], nit = [-22.8832, -43.1034], pet = [-22.5112, -43.1779], c = p => C.center(C.geohash(...p))
   assert.ok(C.distance(rio, c(rio)) < 4); assert.ok(Math.abs(C.distance(c(rio), c(nit)) - 7.6) < 5); assert.ok(Math.abs(C.distance(c(rio), c(pet)) - 44) < 5)
