@@ -2,13 +2,13 @@
 
 App de encontros gratuito, aberto e sem servidor central. Funciona no navegador do celular (Android e iPhone) e pode ser instalado na tela inicial.
 
-> Nome provisório. Versão 0.6.0: protótipo funcional, ainda sem auditoria de segurança. Não divulgue para o público geral antes de resolver a lista "Antes de abrir ao público".
+> Nome provisório. Versão 0.7.0: protótipo funcional, ainda sem auditoria de segurança nem revisão jurídica. Leia "Limites conhecidos" e "Antes de divulgar".
 
 ## Como funciona
 
 1. O celular cria uma chave secreta. Ela é a conta; não há e-mail nem telefone.
-2. O perfil é cifrado com a chave da rede, assinado e publicado em mensageiros (*relays*) públicos do protocolo [Nostr](https://github.com/nostr-protocol/nips). Qualquer pessoa pode manter um. Se um cair, os outros seguem.
-3. O celular baixa os perfis da rede dentro do raio escolhido (5 a 100 km, ou qualquer distância) e escolhe até 7 por dia. A localização é um quadro de uns 5 km, nunca o ponto exato, e se atualiza quando o app é aberto. O perfil continua visível com o app fechado, por até 30 dias. O cálculo acontece no aparelho.
+2. O perfil é embaralhado com a chave da rede (que é pública), assinado e publicado em mensageiros (*relays*) públicos do protocolo [Nostr](https://github.com/nostr-protocol/nips). Qualquer pessoa pode manter um. Se um cair, os outros seguem.
+3. O celular pede aos mensageiros só os perfis da região e fica com os que estão dentro do raio escolhido (5 a 100 km, ou qualquer distância) e escolhe até 7 por dia. A localização é um quadro de uns 5 km, nunca o ponto exato, e se atualiza quando o app é aberto. O perfil continua visível com o app fechado, por até 30 dias. O cálculo acontece no aparelho.
 4. Um "bilhete" é gravado num endereço que só os dois envolvidos conseguem calcular, assinado por uma chave descartável. Quem recebe só o encontra se também mandar um.
 5. Com bilhete dos dois lados, abre a conversa, cifrada de ponta a ponta (NIP-44).
 
@@ -76,27 +76,35 @@ O convite pode partir de qualquer um e já leva programa, lugar, dia e período,
 
 Para todos: foto recebida só abre com um toque, aviso a alguém de confiança.
 
-## Uma rede só, por convite
+## Uma rede só, aberta
 
-Todos estão na mesma rede e podem se encontrar, inclusive quem não se conhece. A entrada é pelo link de alguém que já está nela.
+Qualquer adulto pode entrar, sem convite. Todos estão na mesma rede e podem se encontrar.
 
-- O link leva o código da rede, que gera a chave que cifra perfis e fotos. Quem não foi convidado só vê dados embaralhados: nem apelido, nem cidade, nem o nome do app.
-- **Não há verificação de identidade nem de idade**: os serviços que fazem isso são pagos. A idade só pode ser escolhida a partir de 18 anos, mas é declarada. O convite é o único filtro, e qualquer pessoa da rede pode convidar.
-- Não dá para expulsar alguém, só bloquear.
-- Para começar outra rede, gere um código com `newGroup()` (`src/core.js`) e distribua o link `#convite=CÓDIGO`.
+- **Perfis e fotos são públicos.** A chave da rede está neste código. Ela evita que o perfil fique legível para quem vasculha os mensageiros ao acaso, mas não protege de quem usa o app ou lê o código.
+- **Identidade não é conferida.** Não há moderação: só o bloqueio, no celular de cada um.
 
-A versão 0.4 tinha um robô de verificação com documento e rosto. O código continua no histórico do repositório, caso um dia haja como pagar.
+### Conferência de idade (`src/idade.js`)
+
+Antes do cadastro, a câmera estima a idade pelo rosto. É gratuita e roda no aparelho: nenhuma imagem é guardada ou enviada, e só a data da conferência fica no celular.
+
+- Usa o modelo `age_gender` do [face-api](https://github.com/vladmandic/face-api) (MIT). O erro médio informado pelos autores é de 4,54 anos, por isso a linha de corte é **25 anos**, na mediana de 8 ou mais quadros. Adultos com cara de mais novos ficam de fora, e ainda não há como contestar.
+- Pede para virar o rosto, o que barra uma foto parada. Não barra um vídeo.
+- Até 4 recusas por dia.
+- **É uma estimativa, não uma prova.** O acerto não foi medido com brasileiros, adolescentes, tons de pele diferentes ou pouca luz. A conferência vale só dentro do app: uma cópia alterada, ou apagar os dados do navegador, contorna a regra e o limite.
+- Não afirmamos que isso atende ao ECA Digital (Lei 15.211/2025).
+
+`test/idade.mjs` testa com câmera simulada (vídeos `.y4m`, não incluídos).
 
 ## Onde fica cada informação
 
 | Informação | Onde fica | Quem consegue ler | Por quanto tempo |
 |---|---|---|---|
-| Perfil e fotos (até 6) | mensageiros públicos, cifrados | quem está na rede | 30 dias sem uso |
+| Perfil e fotos (até 6) | mensageiros públicos, embaralhados | qualquer pessoa com o app | 30 dias sem uso |
 | Bilhetes e mensagens | mensageiros públicos, cifrados | só o par | 60 dias |
 | Preferências, curtidas, retorno de encontros, IA | só o celular | só a pessoa | até apagar |
-| Chave da conta e código da rede | só o celular | só a pessoa | até apagar |
+| Chave da conta e data da conferência de idade | só o celular | só a pessoa | até apagar |
 
-Expirar ou apagar é um pedido: um mensageiro pode não obedecer, e alguém da rede pode ter copiado antes.
+Expirar ou apagar é um pedido: um mensageiro pode não obedecer, e alguém pode ter copiado antes. A imagem da câmera na conferência de idade não é guardada em lugar nenhum.
 
 ## Rodar e publicar
 
@@ -106,7 +114,7 @@ Expirar ou apagar é um pedido: um mensageiro pode não obedecer, e alguém da r
 
 `test/e2e.mjs` simula dois celulares e dois mensageiros locais (requer Chromium do Playwright; aponte `CHROME` para o executável).
 
-Para publicar de graça: copie o conteúdo de `docs/` para a raiz do repositório e, em Settings > Pages, escolha o ramo `main` e a pasta `/ (root)`. Neste repositório, os arquivos do site na raiz (`index.html`, `sw.js`, `manifest.webmanifest`) são gerados: edite `src/`, não eles. São arquivos estáticos; qualquer hospedagem serve.
+Para publicar de graça: copie o conteúdo de `docs/` para a raiz do repositório e, em Settings > Pages, escolha o ramo `main` e a pasta `/ (root)`. Neste repositório, os arquivos do site na raiz (`index.html`, `idade.js`, `modelo/`, `sw.js`, `manifest.webmanifest`) são gerados: edite `src/`, não eles. São arquivos estáticos; qualquer hospedagem serve.
 
 Os mensageiros usados por padrão estão em `src/net.js`. Eles são de terceiros, podem sair do ar ou mudar de regra; confira a lista de vez em quando.
 
@@ -116,7 +124,7 @@ Todos os eventos usam o tipo 30078 (NIP-78) e têm data de expiração (NIP-40).
 
 | Evento | Assinado por | Marcas | Conteúdo |
 |---|---|---|---|
-| Perfil | chave da pessoa, com prova de trabalho de 14 bits (NIP-13) | `d`,`t` = HMAC(chave da rede, "perfil") | cifrado com a chave da rede |
+| Perfil | chave da pessoa, com prova de trabalho de 14 bits (NIP-13) | `d`,`t` = HMAC(chave da rede, "perfil"); `g` = HMAC(chave da rede, quadro de ~39 x 20 km) | cifrado com a chave da rede |
 | Bilhete | chave descartável | `d` = HMAC(chave do par, "bilhete" + autor) | cifrado |
 | Foto | chave da pessoa | `d` = HMAC(chave da rede, "foto" + número) | cifrado com a chave da rede |
 | Pesos da rede | chave descartável, com prova de trabalho | `t` = `correio-elegante-v1-modelo-m1` | JSON aberto |
@@ -124,19 +132,19 @@ Todos os eventos usam o tipo 30078 (NIP-78) e têm data de expiração (NIP-40).
 
 ## Limites conhecidos
 
-- **A rede inteira vê o perfil.** Gênero e quem a pessoa quer conhecer podem revelar orientação sexual, que é dado sensível na LGPD. O app avisa e pede consentimento.
+- **Qualquer pessoa vê o perfil.** Gênero e quem a pessoa quer conhecer podem revelar orientação sexual, que é dado sensível na LGPD. O app avisa e pede consentimento.
 - **Apagar não é garantido.** O pedido é enviado, mas um mensageiro pode ignorar ou alguém pode ter copiado.
 - **O bilhete é discreto, não invisível.** Um app adulterado pode procurar bilhetes para o próprio dono sem ele ter mandado nenhum.
 - **Mensageiros veem o endereço IP** e os horários de uso, embora não leiam o conteúdo.
 - **Sem sigilo futuro:** quem obtiver a chave secreta lê também as mensagens antigas ainda guardadas. A chave fica no armazenamento do navegador, sem senha.
-- **Ninguém confere identidade nem idade**, e não há moderação: existe só o bloqueio. A segurança depende de quem é convidado.
+- **Ninguém confere a identidade, e a idade é só estimada.** Não há moderação nem como expulsar alguém: existe só o bloqueio.
 - **Sem notificação com o app fechado.** É preciso abrir para receber.
 - Mensageiros públicos podem mudar regras, recusar eventos ou descartar dados.
 
-## Antes de abrir ao público
+## Antes de divulgar
 
 1. Testar com pessoas de confiança nos mensageiros reais e manter ao menos 2 próprios.
-2. **Não abrir a desconhecidos sem uma verificação de idade confiável.** O ECA Digital (Lei 15.211/2025) não aceita só a idade declarada em serviços para adultos. Confirme com advogado o que vale para uma rede por convite.
+2. **Confirmar com advogado a aferição de idade.** O ECA Digital (Lei 15.211/2025) não aceita só a idade declarada em serviços para adultos. Medir o acerto da estimativa e criar um caminho para quem for barrado por engano.
 3. Definir quem recebe denúncias.
 4. Revisão jurídica (LGPD, Marco Civil) e canal de contato para denúncias.
 5. Auditoria independente da criptografia.

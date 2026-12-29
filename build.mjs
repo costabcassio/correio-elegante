@@ -5,6 +5,11 @@ mkdirSync('docs', { recursive: true })
 for (const f of ['icone-192.png', 'icone-512.png']) copyFileSync(f, 'docs/' + f)
 const bundle = async f => (await build({ entryPoints: [f], bundle: true, minify: true, format: 'iife', target: 'es2022', charset: 'utf8', write: false })).outputFiles[0].text.replace(/<\/script/g, '<\\/script')
 const js = await bundle('src/app.js')
+// Conferência de idade: arquivo à parte, carregado só quando precisa.
+w('docs/idade.js', (await build({ entryPoints: ['src/idade.js'], bundle: true, minify: true, format: 'esm', target: 'es2022', platform: 'browser', external: ['fs', 'crypto', 'util', 'os', 'worker_threads', 'path', 'node-fetch', 'string_decoder'], write: false, logLevel: 'error' })).outputFiles[0].text)
+mkdirSync('docs/modelo', { recursive: true })
+for (const m of ['tiny_face_detector', 'face_landmark_68_tiny', 'age_gender']) for (const e of ['_model-weights_manifest.json', '_model.bin']) copyFileSync('node_modules/@vladmandic/face-api/model/' + m + e, 'docs/modelo/' + m + e)
+copyFileSync('node_modules/@vladmandic/face-api/LICENSE', 'docs/modelo/LICENSE-face-api.txt')
 const font = (n, f, wt) => `@font-face{font-family:${n};font-weight:${wt};font-display:swap;src:url(data:font/woff2;base64,${r('node_modules/' + f).toString('base64')}) format("woff2")}`
 const css = font('Caprasimo', '@fontsource/caprasimo/files/caprasimo-latin-400-normal.woff2', '400') + font('Figtree', '@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2', '300 900') + r('src/style.css', 'utf8')
 // connect-src: o app só pode falar com mensageiros (wss). Nada de rastreadores.
