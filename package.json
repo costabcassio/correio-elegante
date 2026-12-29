@@ -1,6 +1,6 @@
 {
   "name": "correio-elegante",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "App de encontros gratuito, aberto e sem servidor central",
   "directories": {
     "test": "test"

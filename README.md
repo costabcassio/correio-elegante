@@ -2,13 +2,13 @@
 
 App de encontros gratuito, aberto e sem servidor central. Funciona no navegador do celular (Android e iPhone) e pode ser instalado na tela inicial.
 
-> Nome provisório. Versão 0.5.0: protótipo funcional, ainda sem auditoria de segurança. Não divulgue para o público geral antes de resolver a lista "Antes de abrir ao público".
+> Nome provisório. Versão 0.6.0: protótipo funcional, ainda sem auditoria de segurança. Não divulgue para o público geral antes de resolver a lista "Antes de abrir ao público".
 
 ## Como funciona
 
 1. O celular cria uma chave secreta. Ela é a conta; não há e-mail nem telefone.
-2. O perfil é cifrado com a chave do grupo, assinado e publicado em mensageiros (*relays*) públicos do protocolo [Nostr](https://github.com/nostr-protocol/nips). Qualquer pessoa pode manter um. Se um cair, os outros seguem.
-3. O celular baixa os perfis do grupo e escolhe até 7 por dia. O cálculo acontece no aparelho.
+2. O perfil é cifrado com a chave da rede, assinado e publicado em mensageiros (*relays*) públicos do protocolo [Nostr](https://github.com/nostr-protocol/nips). Qualquer pessoa pode manter um. Se um cair, os outros seguem.
+3. O celular baixa os perfis da rede dentro do raio escolhido (5 a 100 km, ou qualquer distância) e escolhe até 7 por dia. A localização é um quadro de uns 5 km, nunca o ponto exato, e se atualiza quando o app é aberto. O perfil continua visível com o app fechado, por até 30 dias. O cálculo acontece no aparelho.
 4. Um "bilhete" é gravado num endereço que só os dois envolvidos conseguem calcular, assinado por uma chave descartável. Quem recebe só o encontra se também mandar um.
 5. Com bilhete dos dois lados, abre a conversa, cifrada de ponta a ponta (NIP-44).
 
@@ -76,14 +76,14 @@ O convite pode partir de qualquer um e já leva programa, lugar, dia e período,
 
 Para todos: foto recebida só abre com um toque, aviso a alguém de confiança.
 
-## Grupos por convite
+## Uma rede só, por convite
 
-Não há verificação de identidade: os serviços que fazem isso são pagos. No lugar, o app funciona em grupos fechados.
+Todos estão na mesma rede e podem se encontrar, inclusive quem não se conhece. A entrada é pelo link de alguém que já está nela.
 
-- Quem cria um grupo recebe um código aleatório de 16 letras e números. O convite é um link com esse código.
-- O código gera a chave que cifra perfis e fotos. Sem ele, só se veem dados embaralhados: nem apelido, nem cidade, nem o nome do app.
-- A regra é convidar só pessoas adultas que você conhece. **O app não tem como conferir isso.** Qualquer membro pode repassar o código, e não dá para expulsar alguém: se o código vazar, o caminho é criar outro grupo.
-- A idade só pode ser escolhida a partir de 18 anos, mas é declarada pela pessoa.
+- O link leva o código da rede, que gera a chave que cifra perfis e fotos. Quem não foi convidado só vê dados embaralhados: nem apelido, nem cidade, nem o nome do app.
+- **Não há verificação de identidade nem de idade**: os serviços que fazem isso são pagos. A idade só pode ser escolhida a partir de 18 anos, mas é declarada. O convite é o único filtro, e qualquer pessoa da rede pode convidar.
+- Não dá para expulsar alguém, só bloquear.
+- Para começar outra rede, gere um código com `newGroup()` (`src/core.js`) e distribua o link `#convite=CÓDIGO`.
 
 A versão 0.4 tinha um robô de verificação com documento e rosto. O código continua no histórico do repositório, caso um dia haja como pagar.
 
@@ -91,12 +91,12 @@ A versão 0.4 tinha um robô de verificação com documento e rosto. O código c
 
 | Informação | Onde fica | Quem consegue ler | Por quanto tempo |
 |---|---|---|---|
-| Perfil e fotos (até 6) | mensageiros públicos, cifrados | quem tem o código do grupo | 30 dias sem uso |
+| Perfil e fotos (até 6) | mensageiros públicos, cifrados | quem está na rede | 30 dias sem uso |
 | Bilhetes e mensagens | mensageiros públicos, cifrados | só o par | 60 dias |
 | Preferências, curtidas, retorno de encontros, IA | só o celular | só a pessoa | até apagar |
-| Chave da conta e código do grupo | só o celular | só a pessoa | até apagar |
+| Chave da conta e código da rede | só o celular | só a pessoa | até apagar |
 
-Expirar ou apagar é um pedido: um mensageiro pode não obedecer, e alguém do grupo pode ter copiado antes.
+Expirar ou apagar é um pedido: um mensageiro pode não obedecer, e alguém da rede pode ter copiado antes.
 
 ## Rodar e publicar
 
@@ -116,15 +116,15 @@ Todos os eventos usam o tipo 30078 (NIP-78) e têm data de expiração (NIP-40).
 
 | Evento | Assinado por | Marcas | Conteúdo |
 |---|---|---|---|
-| Perfil | chave da pessoa, com prova de trabalho de 14 bits (NIP-13) | `d`,`t` = HMAC(chave do grupo, "perfil") | cifrado com a chave do grupo |
+| Perfil | chave da pessoa, com prova de trabalho de 14 bits (NIP-13) | `d`,`t` = HMAC(chave da rede, "perfil") | cifrado com a chave da rede |
 | Bilhete | chave descartável | `d` = HMAC(chave do par, "bilhete" + autor) | cifrado |
-| Foto | chave da pessoa | `d` = HMAC(chave do grupo, "foto" + número) | cifrado com a chave do grupo |
+| Foto | chave da pessoa | `d` = HMAC(chave da rede, "foto" + número) | cifrado com a chave da rede |
 | Pesos da rede | chave descartável, com prova de trabalho | `t` = `correio-elegante-v1-modelo-m1` | JSON aberto |
 | Mensagem | chave descartável | `t` = HMAC(chave do par, "conversa") | cifrado |
 
 ## Limites conhecidos
 
-- **O grupo inteiro vê o perfil.** Gênero e quem a pessoa quer conhecer podem revelar orientação sexual, que é dado sensível na LGPD. O app avisa e pede consentimento.
+- **A rede inteira vê o perfil.** Gênero e quem a pessoa quer conhecer podem revelar orientação sexual, que é dado sensível na LGPD. O app avisa e pede consentimento.
 - **Apagar não é garantido.** O pedido é enviado, mas um mensageiro pode ignorar ou alguém pode ter copiado.
 - **O bilhete é discreto, não invisível.** Um app adulterado pode procurar bilhetes para o próprio dono sem ele ter mandado nenhum.
 - **Mensageiros veem o endereço IP** e os horários de uso, embora não leiam o conteúdo.
@@ -136,7 +136,7 @@ Todos os eventos usam o tipo 30078 (NIP-78) e têm data de expiração (NIP-40).
 ## Antes de abrir ao público
 
 1. Testar com pessoas de confiança nos mensageiros reais e manter ao menos 2 próprios.
-2. **Não abrir a desconhecidos sem uma verificação de idade confiável.** O ECA Digital (Lei 15.211/2025) não aceita só a idade declarada em serviços para adultos. Confirme com advogado o que vale para grupos fechados.
+2. **Não abrir a desconhecidos sem uma verificação de idade confiável.** O ECA Digital (Lei 15.211/2025) não aceita só a idade declarada em serviços para adultos. Confirme com advogado o que vale para uma rede por convite.
 3. Definir quem recebe denúncias.
 4. Revisão jurídica (LGPD, Marco Civil) e canal de contato para denúncias.
 5. Auditoria independente da criptografia.
