@@ -1,4 +1,4 @@
-const V='ce-1798507097803',A=['./','manifest.webmanifest','icone-192.png'];
+const V='ce-1798507967872',A=['./','manifest.webmanifest','icone-192.png'];
 addEventListener('install',e=>{skipWaiting();e.waitUntil(caches.open(V).then(c=>c.addAll(A)))});
 addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('ce-')&&x!==V).map(x=>caches.delete(x))))));
 // Sempre tenta a versão nova; sem internet, abre a guardada, mesmo que o endereço tenha ?algo no fim.
