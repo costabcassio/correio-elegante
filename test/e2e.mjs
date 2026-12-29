@@ -16,11 +16,11 @@ async function phone(n, url = 'http://127.0.0.1:8088/') {
 const B = (p, t) => p.getByRole('button', { name: t, exact: true })
 const shot = (p, n) => p.screenshot({ path: `/tmp/shots/${n}.png` })
 const wide = async (p, n) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'estoura a largura: ' + n)
-async function signup(p, name, sou, quero, phrase) {
-  if (name === 'Ana') { await B(p, 'Criar meu perfil').click(); await p.getByLabel('Convite ou código').fill('errado'); await B(p, 'Entrar no grupo').click(); await p.getByText('Confira o código').waitFor(); await shot(p, '40-grupo')
-    await B(p, 'Criar um grupo').click(); await B(p, 'Criar').click(); await p.getByText('Marque que você entendeu').waitFor(); await p.getByRole('checkbox').check(); await B(p, 'Criar').click() } else await B(p, 'Criar meu perfil').click()
+async function signup(p, name, sou, quero, phrase, gps) {
+  await B(p, 'Criar meu perfil').click()
+  if (name === 'Ana') { await p.getByLabel('Convite').fill('errado'); await B(p, 'Entrar').click(); await p.getByText('não está completo').waitFor(); await shot(p, '40-grupo'); await p.getByLabel('Convite').fill('Oi! Entre: http://x/#convite=' + group + '\n\nNo iPhone: abra no Safari'.replace(/\n/g, ' ')); await B(p, 'Entrar').click() }
   await p.getByLabel('Como quer ser chamado').fill(name); { const o = await p.locator('select').evaluateAll(L => L.slice(0, 3).map(s => Math.min(...[...s.options].map(x => +x.value).filter(Boolean)))); assert.ok(o.every(n => n >= 18), 'idade abaixo de 18: ' + o) }
-  await B(p, sou).first().click(); await B(p, quero).last().click(); await p.getByLabel('Cidade mais próxima').selectOption({ label: 'Rio de Janeiro' })
+  await B(p, sou).first().click(); await B(p, quero).last().click(); if (gps) { await B(p, 'Usar minha localização').click(); await p.getByText('Localização usada').waitFor() } else await p.getByLabel('Ou escolha a cidade').selectOption({ label: 'Rio de Janeiro' })
   assert.equal(await B(p, 'Pode me escrever primeiro').count(), name === 'Ana' ? 1 : 0)
   await B(p, 'Continuar').click(); await p.getByText('Escolha sua idade').waitFor()
   await p.getByLabel('Idade', { exact: true }).selectOption('34'); if (name === 'Ana') await shot(p, '2-sobre'); await wide(p, 'sobre'); await B(p, 'Continuar').click()
@@ -32,12 +32,20 @@ async function signup(p, name, sou, quero, phrase) {
   if (name === 'Ana') await shot(p, '12-entrevista'); await wide(p, 'entrevista')
   await B(p, 'Parar por aqui').click(); await p.getByRole('heading', { name: 'Hoje' }).waitFor()
 }
+import { newGroup } from '../src/core.js'
+const group = newGroup()
 const a = await phone('Ana'), z = await phone('Ze')
 await shot(a, '1-capa')
 await signup(a, 'Ana', 'Mulher', 'Homem', 'sol e <img src=x onerror=alert(1)>'); await a.getByText('Ainda não há ninguém').waitFor()
 // convite por link: só quem tem o código entra no grupo
-await a.locator('#nav button').nth(2).click(); await B(a, 'Convidar alguém').click(); const group = await a.locator('.codigo').textContent(); await a.waitForTimeout(300); await shot(a, '41-convite'); await B(a, 'Fechar').click(); await a.locator('#nav button').nth(0).click()
+await a.locator('#nav button').nth(2).click(); await B(a, 'Convidar alguém').click(); await a.waitForTimeout(300); await shot(a, '41-convite'); await B(a, 'Fechar').click(); await a.locator('#nav button').nth(0).click()
 const fora = await phone('fora'); await fora.goto('http://127.0.0.1:8088/#convite=AAAA-AAAA-AAAA-AAAA'); await fora.getByText('Convite aceito').waitFor(); await signup(fora, 'Fora', 'Homem', 'Mulher', 'oi'); await fora.getByText('Ainda não há ninguém').waitFor(); assert.equal(await fora.getByText('Ana, 34').count(), 0)
+// raio: quem está em Petrópolis (~44 km) não vê Ana em 25 km, vê em 50 km; ao se mudar, o perfil acompanha
+{ const c = await phone('Caio'); await c.context().grantPermissions(['geolocation']); await c.context().setGeolocation({ latitude: -22.5112, longitude: -43.1779 }); await c.goto('http://127.0.0.1:8088/#convite=' + group); await c.getByText('Convite aceito').waitFor()
+  await signup(c, 'Caio', 'Homem', 'Mulher', 'serra', true); await c.getByText('Ainda não há ninguém').waitFor(); await B(c, 'Procurar até 50 km').click(); await c.getByRole('heading', { name: 'Ana, 34' }).waitFor(); await c.getByText('a uns 45 km').waitFor()
+  const S0 = await c.evaluate(() => JSON.parse(localStorage['correio-elegante']).geo); assert.notDeepEqual(S0, [-22.5112, -43.1779])
+  await c.context().setGeolocation({ latitude: -22.97, longitude: -43.19 }); await c.evaluate(() => { const k = 'correio-elegante', s = JSON.parse(localStorage[k]); s.gpsAt = 0; localStorage[k] = JSON.stringify(s) }); await c.reload(); await c.getByText(/a uns \d km|a menos de 5 km/).waitFor(); await shot(c, '42-distancia')
+  await c.locator('#nav button').nth(2).click(); await B(c, 'Apagar meu perfil').click(); await B(c, 'Apagar').click(); await B(c, 'Criar meu perfil').waitFor(); await c.context().close() }   // com o app de Caio fechado, Ana e Zé seguem visíveis um para o outro
 await z.goto('http://127.0.0.1:8088/#convite=' + group); await z.reload(); assert.equal(new URL(z.url()).hash, '')
 await signup(z, 'Zé', 'Homem', 'Mulher', 'feijoada'); await z.getByRole('heading', { name: 'Ana, 34' }).waitFor()
 await z.locator('.galeria img').nth(2).waitFor(); assert.equal(await z.locator('.galeria img').count(), 3); assert.ok(!/^0/.test((await z.locator('main').innerText()).trim())); assert.equal(await z.locator('.bilhete blockquote img').count(), 0); await z.waitForTimeout(300); await shot(z, '31-galeria')

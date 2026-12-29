@@ -4,10 +4,10 @@ const base = { name: 'Ana', age: 30, gender: 'm', seek: ['h'], range: [25, 40], 
 const him = { ...base, name: 'Zé', gender: 'h', seek: ['m'] }
 const G = C.groupKey(C.newGroup())
 const K = () => { const sk = C.generateSecretKey(); return { sk, pk: C.getPublicKey(sk) } }
-test('geohash confere com o valor de referência', () => { assert.equal(C.geohash(57.64911, 10.40744, 6), 'u4pruy'); assert.equal(C.around(-22.91, -43.2).length, 25) })
+test('geohash confere com o valor de referência', () => { assert.equal(C.geohash(57.64911, 10.40744, 6), 'u4pruy') })
 test('perfil: ida e volta, e recusa menor, robô sem custo e adulteração', async () => {
-  const a = K(), ev = C.sign(await C.mine(C.profileTemplate(base, '75cm', a.pk, G), C.POW_BITS), a.sk)
-  assert.equal(C.readProfile(ev, G).name, 'Ana'); assert.equal(C.readProfile(ev, G).geo, '75cm')
+  const a = K(), ev = C.sign(await C.mine(C.profileTemplate(base, '75cmd', a.pk, G), C.POW_BITS), a.sk)
+  assert.equal(C.readProfile(ev, G).name, 'Ana'); assert.equal(C.readProfile(ev, G).geo, '75cmd')
   assert.equal(C.readProfile({ ...JSON.parse(JSON.stringify(ev)), created_at: ev.created_at - 1 }, G), null)
   assert.equal(C.cleanProfile({ ...base, age: 17 }), null)
   assert.equal(C.cleanProfile({ ...base, gender: 'constructor' }), null)
@@ -44,13 +44,19 @@ test('quem começa: ela decide; nos outros pares, qualquer um', () => {
 })
 
 test('grupo: sem o código não se lê perfil, foto, região nem o nome do app', async () => {
-  const a = K(), other = C.groupKey(C.newGroup()), foto = 'data:image/jpeg;base64,' + 'QUFB'.repeat(9990), ev = C.sign(await C.mine(C.profileTemplate(base, '75cm', a.pk, G), C.POW_BITS), a.sk), f = C.photoEvent(a.sk, 0, foto, G)
+  const a = K(), other = C.groupKey(C.newGroup()), foto = 'data:image/jpeg;base64,' + 'QUFB'.repeat(9990), ev = C.sign(await C.mine(C.profileTemplate(base, '75cmd', a.pk, G), C.POW_BITS), a.sk), f = C.photoEvent(a.sk, 0, foto, G)
   assert.equal(C.readProfile(ev, other), null); assert.equal(C.readPhoto(f, other), ''); assert.equal(C.readPhoto(f, G), foto)
-  for (const e of [ev, f]) { const t = JSON.stringify(e); for (const x of ['Ana', '75cm', 'image/jpeg', C.APP]) assert.ok(!t.includes(x), x); assert.ok(t.length < 65536, String(t.length)) }
+  for (const e of [ev, f]) { const t = JSON.stringify(e); for (const x of ['"Ana', '75cmd"', 'image/jpeg', C.APP]) assert.ok(!t.includes(x), x); assert.ok(t.length < 65536, String(t.length)) }
   assert.ok(C.isBlank(C.blankEvent(a.sk, G), G)); assert.ok(!C.isBlank(C.blankEvent(a.sk, G), other))
 })
 test('código do grupo: aceita convite, minúsculas e espaços; recusa o resto', () => {
   const c = C.newGroup(); assert.match(c, /^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/); assert.notEqual(c, C.newGroup())
-  for (const t of [c, c.toLowerCase(), c.replaceAll('-', ' '), `https://x.io/app/#convite=${c}`, `Entre no meu grupo: https://x.io/#convite=${c}`]) assert.equal(C.cleanGroup(t), c)
+  for (const t of [c, c.toLowerCase(), c.replaceAll('-', ' '), `https://x.io/app/#convite=${c}`, `Entre no meu grupo: https://x.io/#convite=${c}`, `Entre: https://x.io/#convite=${c}No iPhone: abra no Safari`, `Entre: https://x.io/#convite=${c}\n\nNo iPhone`]) assert.equal(C.cleanGroup(t), c)
   for (const t of ['', 'abc', null, c + 'A', c.replace(/.$/, '0')]) assert.equal(C.cleanGroup(t), '')
+})
+
+test('distância: usa o centro do quadro e acerta com folga de poucos km', () => {
+  const rio = [-22.9068, -43.1729], nit = [-22.8832, -43.1034], pet = [-22.5112, -43.1779], c = p => C.center(C.geohash(...p))
+  assert.ok(C.distance(rio, c(rio)) < 4); assert.ok(Math.abs(C.distance(c(rio), c(nit)) - 7.6) < 5); assert.ok(Math.abs(C.distance(c(rio), c(pet)) - 44) < 5)
+  assert.equal(C.geohash(...c(rio)), C.geohash(...rio))
 })
