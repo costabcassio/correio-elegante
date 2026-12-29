@@ -452,6 +452,7 @@ function perfil() {
   page(h('h1', null, 'Meu perfil'), h('p', { className: 'quieto' }, 'É assim que os outros veem você.'), card({ ...S.me, pk }, true),
     btn('Editar perfil', () => form(0)), btn('Conversar com a Casamenteira', interview, 'leve'),
     btn('Três olhares sobre você', olhares, 'leve'),
+    canInstall() && btn('Instalar como app', () => install(), 'leve'),
     !demo && btn('Divulgar o app', spread, 'leve'),
     h('h2', null, 'O que a IA já sabe'), h('p', null, `${Object.keys(S.me.answers).length + Object.keys(S.priv).length} respostas suas e ${signals()} ${signals() === 1 ? 'sinal' : 'sinais'} de curtidas, conversas e encontros. ` + (S.peers ? `Também usa o aprendizado de ${S.peers} celulares.` : 'Por enquanto, aprende só com você.')),
     h('label', { className: 'liga' }, h('input', { type: 'checkbox', checked: S.share, onchange: e => { S.share = e.target.checked; S.merged = 0; save() } }), 'Ajudar a rede a aprender: uma vez por semana, enviar sem identificação só os números do modelo, com ruído. Respostas e escolhas não vão.'),
@@ -587,11 +588,25 @@ async function leaveOldNet() {
 }
 
 // ---------- Entrada ----------
+// ---------- Instalar como app ----------
+let installer = null
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e })
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
+const iphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1
+const canInstall = () => !self.SO_DEMO && !demo && !installed() && (location.protocol === 'https:' || location.hostname === '127.0.0.1')
+async function install(then) {
+  if (installer) { const e = installer; installer = null; e.prompt(); if ((await e.userChoice).outcome === 'accepted') toast('Instalando. Abra pelo ícone na tela de início.'); return }
+  const passos = iphone() ? ['Abra este endereço no Safari.', 'Toque em Compartilhar, o quadrado com a seta para cima. Se não aparecer, toque em ⋯ e depois em Compartilhar.', 'Escolha “Adicionar à Tela de Início” e toque em Adicionar.', 'Feche o Safari e abra pelo ícone novo.']
+    : ['Abra este endereço no Chrome.', 'Toque no menu ⋮, no alto da tela.', 'Escolha “Instalar app” ou “Adicionar à tela inicial”.', 'Abra pelo ícone novo.']
+  const d = sheet(h('h2', null, 'Instalar como app'), h('p', null, 'É grátis e não passa por loja.'), h('ol', { className: 'cuidados' }, passos.map(x => h('li', null, x))),
+    iphone() && h('p', { className: 'nota' }, S.me ? 'No iPhone, o app instalado começa vazio. Antes, guarde uma cópia do seu perfil aqui em Meu perfil e recupere lá com “Já tenho uma cópia”.' : 'No iPhone, instale antes de criar o perfil: o que você preenche no Safari não passa para o app.'),
+    then && btn('Continuar sem instalar', () => { d.close(); then() }, 'leve'), btn('Fechar', () => d.close(), 'leve'))
+}
 function welcome() {
   paint(h('main', { className: 'capa' }, h('div', { className: 'varal' }, [...'abcdefg'].map((_, i) => h('i', { className: COLORS[i % 4] }))),
     h('h1', null, 'Correio Elegante'), h('p', { className: 'grande' }, 'Você manda um bilhete. A pessoa só descobre se também mandar um para você.'),
     h('p', null, 'Sete pessoas por dia, todas perto de você, sugeridas por uma IA que aprende com você no próprio celular. Sem anúncio, sem plano pago e sem empresa guardando suas conversas.'),
-    !self.SO_DEMO && btn('Criar meu perfil', () => S.adult ? form(0) : askAge(() => form(0))), btn('Ver demonstração', async e => { e.target.disabled = true; e.target.textContent = 'Preparando…'; demo = true; S = { ...fresh(), sk: C.bytesToHex(C.generateSecretKey()), me: DEMO_ME, wants: DEMO_WANTS, geo: [-22.91, -43.2], group: 'demo' }; await start() }, self.SO_DEMO ? '' : 'leve'),
+    !self.SO_DEMO && btn('Criar meu perfil', () => { const go = () => S.adult ? form(0) : askAge(() => form(0)); canInstall() && iphone() ? install(go) : go() }), canInstall() && btn('Instalar como app', () => install(), 'leve'), btn('Ver demonstração', async e => { e.target.disabled = true; e.target.textContent = 'Preparando…'; demo = true; S = { ...fresh(), sk: C.bytesToHex(C.generateSecretKey()), me: DEMO_ME, wants: DEMO_WANTS, geo: [-22.91, -43.2], group: 'demo' }; await start() }, self.SO_DEMO ? '' : 'leve'),
     self.SO_DEMO ? h('p', { className: 'quieto pequeno' }, 'Versão de demonstração: as pessoas são inventadas e nada fica salvo.') : h('button', { type: 'button', className: 'link', onclick: restore }, 'Já tenho uma cópia do meu perfil')))
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && net && S.me) { listen(); follow().catch(() => {}) } })
